@@ -68,7 +68,11 @@ public enum CodexReader {
             guard line.range(of: marker) != nil,
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let payload = obj["payload"] as? [String: Any],
-                  let limits = payload["rate_limits"] as? [String: Any]
+                  let limits = payload["rate_limits"] as? [String: Any],
+                  // 턴 끝(한도 도달 포함)에 다른 한도("premium", 창은 null)의 기록이 붙는다.
+                  // 그걸 마지막 값으로 잡으면 이 파일을 통째로 건너뛰고 더 오래된 세션의 수치를 보여준다.
+                  // limit_id가 없는 예전 로그는 그대로 받는다.
+                  [nil, "codex"].contains(limits["limit_id"] as? String)
             else { continue }
             let recordedAt = (obj["timestamp"] as? String).flatMap(ClaudeReader.parseDate)
             return (limits, recordedAt)

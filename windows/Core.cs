@@ -500,7 +500,9 @@ public static class CodexReader
             try
             {
                 var obj = JsonNode.Parse(line);
-                if (obj?["payload"]?["rate_limits"] is JsonObject limits)
+                // 턴 끝에 다른 한도("premium", 창은 null)가 붙는다. 그걸 집으면 이 파일을 건너뛰고 옛 세션 값을 보여준다.
+                if (obj?["payload"]?["rate_limits"] is JsonObject limits
+                    && limits["limit_id"]?.ToString() is null or "codex")
                     return (limits, ClaudeReader.ParseDate(obj["timestamp"]?.GetValue<string>()));
             }
             catch { }

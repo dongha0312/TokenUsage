@@ -211,6 +211,23 @@ final class CodexTests: LocalizedTestCase {
         XCTAssertEqual(windows.count, 1)
         XCTAssertNil(windows[0].resetsAt)
     }
+
+    /// 턴 끝(한도 도달 포함)에 Codex가 붙이는 다른 한도("premium")의 빈 기록을 마지막 값으로 잡으면
+    /// 지금 세션 파일을 통째로 건너뛰고 더 오래된 세션의 수치를 보여주게 된다.
+    func testIgnoresOtherLimitWrittenAfterCodexLimit() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let reset = Date().addingTimeInterval(3600).timeIntervalSince1970
+        try """
+        {"timestamp":"2026-09-16T10:00:00Z","payload":{"rate_limits":{"limit_id":"codex","primary":{"used_percent":100.0,"window_minutes":300,"resets_at":\(reset)},"plan_type":"plus"}}}
+        {"timestamp":"2026-09-16T10:00:01Z","payload":{"rate_limits":{"limit_id":"premium","primary":null,"secondary":null,"plan_type":"plus"}}}
+
+        """.write(to: dir.appendingPathComponent("s.jsonl"), atomically: true, encoding: .utf8)
+
+        let usage = CodexReader.read(sessionsDir: dir)
+        XCTAssertEqual(usage.windows.first?.usedPercent ?? -1, 100, accuracy: 0.01)
+    }
 }
 
 // MARK: - Codex 스냅샷 만료
