@@ -260,12 +260,11 @@ plus a snippet of what rendered. Writes nothing when the variable is unset.
 
 ## Design notes
 
-### Each service reads the way its own page does
+### The panel shows "used", the menu bar shows "left"
 
-claude.ai and Gemini show how much you have *used*; chatgpt.com shows how much is *left*. The
-panel follows each one ("34%" for Claude, "85% left" for Codex), and the bar fills the same way,
-so you can hold it next to the vendor's screen. Colours always go by how much is used:
-orange past 80%, red past 95%. The menu bar is a glance, and "how much do I have left" is the
+The panel shows how much you have *used* for every service, so the rows compare at a glance.
+chatgpt.com shows what's left ("85% left"); the panel turns that into 15%. Colours go by how much
+is used: orange past 80%, red past 95%. The menu bar is a glance, and "how much do I have left" is the
 question a glance answers — so it shows `100 − used`, subtracting from the panel's rounded
 number so the two always add up to 100.
 

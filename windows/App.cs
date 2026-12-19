@@ -564,13 +564,12 @@ sealed class TrayApp : ApplicationContext
             {
                 var row = new ToolStripMenuItem(w.Label)
                 {
-                    ShortcutKeyDisplayString = w.Summary(now, u.Provider.ShowsRemaining()),
+                    ShortcutKeyDisplayString = w.Summary(now),
                     ForeColor = Alert(w.Severity, !dark) ?? SystemColors.MenuText,
                 };
                 menu.Items.Add(row);
                 if (w.UsedPercent is not double used) continue;
-                // 벤더 화면처럼 남은 쪽을 채우는 제공자가 있다. 색은 여전히 쓴 양으로 정한다.
-                var bar = new UsageBar(u.Provider.ShowsRemaining() ? 100 - used : used,
+                var bar = new UsageBar(used,
                     Alert(w.Severity, !dark) ?? (dark ? Color.FromArgb(10, 132, 255) : Color.FromArgb(0, 122, 255)),
                     dark ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(30, 0, 0, 0));
                 row.Tag = bar;
