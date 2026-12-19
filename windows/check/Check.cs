@@ -94,6 +94,8 @@ L10n.IsKorean = true;
     File.WriteAllText(Path.Combine(dir, "2026", "09", "s.jsonl"),
         "{\"type\":\"other\"}\n" +
         "{\"timestamp\":\"2026-09-16T10:00:00Z\",\"payload\":{\"rate_limits\":" + limits.ToJsonString() + "}}\n" +
+        // 턴 끝(한도 도달 포함)에 붙는 다른 한도의 빈 기록. 이걸 마지막 값으로 잡으면 파일째 건너뛴다.
+        "{\"timestamp\":\"2026-09-16T10:00:01Z\",\"payload\":{\"rate_limits\":{\"limit_id\":\"premium\",\"primary\":null,\"secondary\":null,\"plan_type\":\"plus\"}}}\n" +
         "{\"type\":\"tail\"}\n");
     var read = CodexReader.Read(now, dir);
     Eq(read.Plan, "PLUS", "codex plan");
