@@ -44,6 +44,15 @@ final class RealDataTests: XCTestCase {
         XCTAssertFalse(usage.windows.contains { $0.label == "한도" }, "window_minutes 파싱 실패")
     }
 
+    /// 이 맥의 agy 를 실제로 돌린다. agy 가 없는 곳(CI)에서는 건너뛴다.
+    func testAntigravityReadsRealAgy() throws {
+        try XCTSkipIf(AntigravityReader.findBinary() == nil, "agy 없음")
+        let usage = try XCTUnwrap(AntigravityReader.read())
+        for w in usage.windows { print("[Antigravity] \(w.label)  —  \(w.summary(remaining: true))") }
+        XCTAssertNil(usage.note, "agy /usage 출력 모양이 바뀌었거나 로그인이 풀렸다")
+        XCTAssertTrue(usage.windows.contains { $0.kind.isSession })
+    }
+
     func testMenuBarStringFromRealData() throws {
         let now = Date()
         let usages = [ClaudeReader.read(now: now), CodexReader.read(now: now)]

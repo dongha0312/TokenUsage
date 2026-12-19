@@ -7,7 +7,13 @@ using System.Text.RegularExpressions;
 
 namespace TokenUsage;
 
-public enum Provider { Claude, Codex, Gemini }
+public enum Provider { Claude, Codex, Gemini, Antigravity }
+
+public static class ProviderExt
+{
+    /// 벤더 화면이 "남은 비율"로 보여주는 제공자. 메뉴도 그 표현을 따른다 (막대도 남은 쪽을 채운다).
+    public static bool ShowsRemaining(this Provider p) => p is Provider.Codex or Provider.Antigravity;
+}
 
 /// 창의 종류. 파서는 벤더 문구가 아니라 의미를 넘긴다.
 public abstract record WindowKind
@@ -18,8 +24,10 @@ public abstract record WindowKind
     public sealed record WeeklyAllModels : WindowKind;
     public sealed record WeeklyScoped(string Model) : WindowKind;
     public sealed record Other(string Raw) : WindowKind;
+    /// 한 제공자 안에서 따로 세는 묶음. Antigravity 는 "Gemini"와 "Claude·GPT"를 따로 센다.
+    public sealed record Scoped(string Scope, WindowKind Inner) : WindowKind;
 
-    public bool IsSession => this is Session;
+    public bool IsSession => this is Session || this is Scoped { Inner.IsSession: true };
 
     public string Id => this switch
     {
@@ -28,6 +36,7 @@ public abstract record WindowKind
         WeeklyAllModels => "weekly:all",
         WeeklyScoped w => $"weekly:{w.Model}",
         Other o => $"other:{o.Raw}",
+        Scoped s => $"{s.Scope}|{s.Inner.Id}",
         _ => "?",
     };
 }
@@ -57,11 +66,16 @@ public sealed record UsageWindow
         return L10n.Minutes(Math.Max(secs / 60, 1));
     }
 
-    public string Summary(DateTimeOffset now)
+    /// `remaining` 이면 벤더 화면처럼 남은 쪽으로: "85% 남음 · 4시간 후 초기화".
+    public string Summary(DateTimeOffset now, bool remaining = false)
     {
-        var head = UsedPercent is double u ? $"{Usage.Round(u)}%" : "—";
+        var head = UsedPercent is double u ? (remaining ? L10n.Left(Usage.Remaining(u)) : $"{Usage.Round(u)}%") : "—";
         return TimeToReset(now) is string t ? L10n.ResetsIn(head, t) : head;
     }
+
+    /// 리셋 시각이 지났으면 그 창은 비워졌다. 웹에서 읽은 값은 다음 조회까지 그대로라 여기서 비운다.
+    public UsageWindow Current(DateTimeOffset now) =>
+        ResetsAt is DateTimeOffset r && r <= now ? new UsageWindow(Kind, 0, null) : this;
 
     public string Label => L10n.Label(Kind);
 
@@ -77,6 +91,8 @@ public sealed record ProviderUsage(Provider Provider, IReadOnlyList<UsageWindow>
                                    DateTimeOffset? UpdatedAt, string? Plan = null, string? Note = null)
 {
     public static ProviderUsage Unavailable(Provider p, string note) => new(p, [], null, null, note);
+
+    public ProviderUsage Current(DateTimeOffset now) => this with { Windows = Windows.Select(w => w.Current(now)).ToList() };
 }
 
 public static class Usage
@@ -98,7 +114,30 @@ public static class Usage
         return (best.u, best.w);
     }
 
-    static string Remaining(double used) => $"{100 - Round(used)}%";
+    public static string Remaining(double used) => $"{100 - Round(used)}%";
+
+    /// "4시간 32분 후" · "3일 21시간 후" · "Resets in 4 hr 12 min" → 지금부터 그만큼 뒤.
+    /// "후"나 "in" 이 없으면 남은 시간이 아니다 ("5시간 한도" 같은 라벨을 리셋으로 읽지 않게).
+    public static DateTimeOffset? RelativeReset(string line, DateTimeOffset now)
+    {
+        if (!line.Contains('후') && !Regex.IsMatch(line, @"\bin\b", RegexOptions.IgnoreCase)) return null;
+        (string, double)[] units =
+        [
+            (@"(\d+)\s*(?:일|days?\b|d\b)", 86400),
+            (@"(\d+)\s*(?:시간|hours?\b|hrs?\b|h\b)", 3600),
+            (@"(\d+)\s*(?:분|minutes?\b|mins?\b|m\b)", 60),
+        ];
+        double secs = 0;
+        var found = false;
+        foreach (var (pattern, unit) in units)
+        {
+            var m = Regex.Match(line, pattern, RegexOptions.IgnoreCase);
+            if (!m.Success) continue;
+            secs += double.Parse(m.Groups[1].Value) * unit;
+            found = true;
+        }
+        return found ? now.AddSeconds(secs) : null;
+    }
 
     public static string TrayText(IEnumerable<ProviderUsage> usages, DateTimeOffset now)
     {
@@ -180,54 +219,68 @@ public static class Usage
 public static class ClaudeWebParse
 {
     public static bool IsLoaded(string text) =>
-        text.Contains("사용됨") || text.Contains("% used", StringComparison.OrdinalIgnoreCase);
+        new[] { "사용됨", "초기화", "재설정" }.Any(text.Contains)
+        || new[] { "% used", "resets" }.Any(w => text.Contains(w, StringComparison.OrdinalIgnoreCase));
 
+    /// "Fable" · "이번 주 Fable" · "Current week (Fable)" · "Opus only" 는 모두 모델 한정 주간 창이다.
     public static WindowKind Kind(string label)
     {
-        switch (label)
-        {
-            case "현재 세션" or "Current session": return new WindowKind.Session(5);
-            case "이번 주" or "Current week": return new WindowKind.WeeklyAllModels();
-        }
-        var model = label.Split(' ').Last();
-        return label != model ? new WindowKind.WeeklyScoped(model.Trim('(', ')')) : new WindowKind.Other(label);
+        if (label.Contains("세션") || label.Contains("session", StringComparison.OrdinalIgnoreCase))
+            return new WindowKind.Session(5);
+        var model = label;
+        foreach (var f in new[] { "이번 주", "Current week", "This week", "Weekly", "only", "all models", "모든 모델" })
+            model = model.Replace(f, "", StringComparison.OrdinalIgnoreCase);
+        model = model.Trim(' ', '(', ')', '·', '-', ':');
+        return model.Length == 0 ? new WindowKind.WeeklyAllModels() : new WindowKind.WeeklyScoped(model);
     }
 
-    public static string? Plan(string text)
-    {
-        string[] titles = ["사용량", "Usage"];
-        var lines = Usage.CleanLines(text);
-        for (var i = 0; i + 1 < lines.Count; i++)
-        {
-            if (!titles.Contains(lines[i])) continue;
-            var c = lines[i + 1];
-            if (!titles.Contains(c) && c.Length <= 20 && c.Any(char.IsLetter) && !c.Contains("사용")) return c;
-        }
-        return null;
-    }
+    /// 플랜 이름만 받는다. 옆 메뉴의 "사용량 / 화면 모드" 나 영어 페이지의 "Your usage limits" 를 읽지 않게.
+    public static string? Plan(string text) =>
+        Usage.CleanLines(text).FirstOrDefault(l =>
+            Regex.IsMatch(l, @"^(Free|Pro|Max|Team|Enterprise)(\s*\(\d+x\))?$", RegexOptions.IgnoreCase));
 
+    /// 재설정 줄 바로 밑(사이에 한두 줄)의 퍼센트를 한도로 본다. 문구가 바뀌어도 모양으로 읽는다.
+    ///   2026-12: 현재 세션 / 오후 2:50에 초기화 / 현재: 5시간 중 45분 / 3%
+    ///   2026-09: 현재 세션 / 오후 9:10에 재설정 / 14% 사용됨
     public static List<UsageWindow> Windows(string text, DateTimeOffset now, TimeZoneInfo tz)
     {
         if (!IsLoaded(text)) return [];
         var lines = Usage.CleanLines(text);
         var result = new List<UsageWindow>();
-        // "N% 사용됨"을 기준점으로 앞의 두 줄을 재설정·라벨로 읽는다.
-        for (var i = 2; i < lines.Count; i++)
+        for (var i = 0; i < lines.Count; i++)
         {
             if (UsedPercent(lines[i]) is not double p) continue;
-            result.Add(new UsageWindow(Kind(lines[i - 2]), p, ParseReset(lines[i - 1], now, tz)));
+            // 사이에 다른 퍼센트가 끼면 "이번 주" 밑의 제품별 막대(Claude Code 1%)다.
+            var r = -1;
+            for (var k = i - 1; k >= Math.Max(0, i - 3); k--)
+            {
+                if (UsedPercent(lines[k]) != null) break;
+                if (IsResetLine(lines[k])) { r = k; break; }
+            }
+            if (r < 0) continue;
+            // 라벨은 재설정 줄 위에서 퍼센트가 없고 글자가 있는 첫 줄. 아이콘 줄은 건너뛴다.
+            string? label = null;
+            for (var k = r - 1; k >= Math.Max(0, r - 3) && label == null; k--)
+                if (!lines[k].Contains('%') && lines[k].Any(char.IsLetter)) label = lines[k];
+            if (label == null) continue;
+            result.Add(new UsageWindow(Kind(label), p, ParseReset(lines[r], now, tz)));
         }
         return result;
     }
 
-    static readonly Regex UsedRe = new(@"^([0-9]+(?:\.[0-9]+)?)\s*%\s*(사용됨|used)$", RegexOptions.IgnoreCase);
+    static bool IsResetLine(string line) =>
+        (line.Contains("초기화") || line.Contains("재설정") || line.Contains("reset", StringComparison.OrdinalIgnoreCase))
+        && (Clock(line) != null || Usage.RelativeReset(line, DateTimeOffset.Now) != null);
+
+    /// "3%" · "14% 사용됨" · "5% used" · "Fable 한도의 0%"
+    static readonly Regex UsedRe = new(@"^(?:.{0,40}\s)?([0-9]+(?:\.[0-9]+)?)\s*%(?:\s*(?:사용됨|used))?$", RegexOptions.IgnoreCase);
     static double? UsedPercent(string line) =>
         UsedRe.Match(line) is { Success: true } m ? Usage.ParseDouble(m.Groups[1].Value) : null;
 
     /// "오후 9:10에 재설정" · "(일요일) 오후 12:00에 재설정" · "Resets at 9:10 PM"
     public static DateTimeOffset? ParseReset(string line, DateTimeOffset now, TimeZoneInfo tz)
     {
-        if (Clock(line) is not var (hour, minute)) return null;
+        if (Clock(line) is not var (hour, minute)) return Usage.RelativeReset(line, now);
         if (Weekday(line) is DayOfWeek wd)
         {
             // 지금 이후로 처음 오는 그 요일 그 시각.
@@ -271,11 +324,14 @@ public static class ClaudeWebParse
         foreach (var (name, d) in KoreanDays) if (line.Contains($"({name[0]})")) return d;
         foreach (var d in Enum.GetValues<DayOfWeek>())
             if (line.Contains(d.ToString(), StringComparison.OrdinalIgnoreCase)) return d;
+        // "Resets Sun 12:00 PM". 세 글자라 단어 경계가 있어야 받는다.
+        foreach (var d in Enum.GetValues<DayOfWeek>())
+            if (Regex.IsMatch(line, $@"\b{d.ToString()[..3]}\b")) return d;
         return null;
     }
 }
 
-// MARK: - chatgpt.com/codex/cloud/settings/analytics#usage
+// MARK: - chatgpt.com/settings/usage (옛 codex/cloud/settings/analytics 는 이리로 넘어온다)
 
 public static class CodexWebParse
 {
@@ -285,8 +341,14 @@ public static class CodexWebParse
     static readonly string[] RemainingWords = ["남음", "left", "remaining"];
     static readonly string[] KnownPlans = ["FREE", "PLUS", "PRO", "BUSINESS", "ENTERPRISE", "TEAM", "GO"];
 
-    public static string? Plan(string text) =>
-        Usage.CleanLines(text).Take(20).FirstOrDefault(KnownPlans.Contains);
+    /// "ChatGPT Plus" → "PLUS". 옛 페이지는 "PLUS" 배지만 있었다.
+    public static string? Plan(string text)
+    {
+        var lines = Usage.CleanLines(text);
+        foreach (var l in lines.Where(l => l.StartsWith("ChatGPT ")))
+            if (KnownPlans.Contains(l["ChatGPT ".Length..].ToUpperInvariant())) return l["ChatGPT ".Length..].ToUpperInvariant();
+        return lines.Take(20).FirstOrDefault(KnownPlans.Contains);
+    }
 
     public static WindowKind Kind(string label)
     {
@@ -296,35 +358,51 @@ public static class CodexWebParse
         return new WindowKind.Other(label);
     }
 
+    ///   2026-12: 5시간 단위 한도 / 4시간 32분 후 초기화됩니다 / 85% 남음
+    ///   2026-09: 주간 사용 한도 / 55% / 남음 / 2026. 9. 19. 오후 9:57 초기화
+    /// 차트 축 눈금(0%/100%)은 "남음"이 붙지 않아서 걸러진다.
     public static List<UsageWindow> Windows(string text, DateTimeOffset now, TimeZoneInfo tz)
     {
         if (!IsLoaded(text)) return [];
         var lines = Usage.CleanLines(text);
         var result = new List<UsageWindow>();
-        // 차트 축 눈금(0%/100%)과 구분하려고 "남음"이 바로 뒤에 오는 퍼센트만 본다.
-        for (var i = 1; i + 1 < lines.Count; i++)
+        for (var i = 0; i < lines.Count; i++)
         {
-            if (BarePercent(lines[i]) is not double remaining) continue;
-            if (!RemainingWords.Any(w => string.Equals(lines[i + 1], w, StringComparison.OrdinalIgnoreCase))) continue;
-            var resetLine = i + 2 < lines.Count ? lines[i + 2] : "";
-            // 페이지는 남은 비율을 보여준다. 앱은 사용률 기준이라 뒤집는다.
-            result.Add(new UsageWindow(Kind(lines[i - 1]), 100 - remaining, ParseReset(resetLine, tz)));
+            var after = i + 1;
+            double remaining;
+            if (Percent(RemainingRe, lines[i]) is double one) remaining = one;
+            else if (Percent(BareRe, lines[i]) is double bare && after < lines.Count
+                     && RemainingWords.Any(w => string.Equals(lines[after], w, StringComparison.OrdinalIgnoreCase)))
+            { remaining = bare; after++; }
+            else continue;
+
+            // 리셋은 라벨과 퍼센트 사이(새 페이지)나 퍼센트 뒤(옛 페이지)에 온다. 라벨은 그 위.
+            var j = i - 1;
+            DateTimeOffset? reset = null;
+            if (j >= 0 && IsResetLine(lines[j])) { reset = ParseReset(lines[j], now, tz); j--; }
+            if (j < 0) continue;
+            if (reset == null && after < lines.Count) reset = ParseReset(lines[after], now, tz);
+            // 페이지는 남은 비율을 보여준다. 모델은 사용률 기준이라 뒤집는다 (메뉴는 다시 남은 쪽으로 보여준다).
+            result.Add(new UsageWindow(Kind(lines[j]), 100 - remaining, reset));
         }
         return result;
     }
 
+    static bool IsResetLine(string s) => s.Contains("초기화") || s.Contains("reset", StringComparison.OrdinalIgnoreCase);
+
     static readonly Regex BareRe = new(@"^([0-9]+(?:\.[0-9]+)?)\s*%$");
-    static double? BarePercent(string line) =>
-        BareRe.Match(line) is { Success: true } m ? Usage.ParseDouble(m.Groups[1].Value) : null;
+    static readonly Regex RemainingRe = new(@"^([0-9]+(?:\.[0-9]+)?)\s*%\s*(?:남음|left|remaining)$", RegexOptions.IgnoreCase);
+    static double? Percent(Regex re, string line) =>
+        re.Match(line) is { Success: true } m ? Usage.ParseDouble(m.Groups[1].Value) : null;
 
     static readonly Regex ResetRe = new(@"(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(오전|오후)?\s*(\d{1,2}):(\d{2})");
 
-    /// "2026. 9. 19. 오후 9:57 초기화"
-    public static DateTimeOffset? ParseReset(string line, TimeZoneInfo tz)
+    /// "4시간 32분 후 초기화됩니다" · "Resets in 4 hours" · (옛 페이지) "2026. 9. 19. 오후 9:57 초기화"
+    public static DateTimeOffset? ParseReset(string line, DateTimeOffset now, TimeZoneInfo tz)
     {
-        if (!line.Contains("초기화") && !line.Contains("reset", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!IsResetLine(line)) return null;
         var m = ResetRe.Match(line);
-        if (!m.Success) return null;
+        if (!m.Success) return Usage.RelativeReset(line, now);
         int G(int i) => int.Parse(m.Groups[i].Value);
         var hour = G(5);
         if (m.Groups[4].Value == "오후" && hour < 12) hour += 12;
@@ -454,7 +532,9 @@ public static class CodexReader
     public static string DefaultSessionsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "sessions");
 
-    const int TailBytes = 1 << 20;
+    /// 1MB 에서 못 찾으면 넓혀서 다시 본다. 한 줄이 수 MB인 도구 출력(실측 5.6MB)이 마지막 기록 뒤에
+    /// 붙으면 1MB 안에 기록이 없어서, 이 세션을 건너뛰고 옛 세션의 수치를 보여줬다.
+    static readonly int[] TailSizes = [1 << 20, 1 << 23, 1 << 26];
 
     public static List<UsageWindow> Windows(JsonNode rateLimits, DateTimeOffset now)
     {
@@ -484,16 +564,27 @@ public static class CodexReader
 
     static (JsonNode Limits, DateTimeOffset? RecordedAt)? LastRateLimits(string path)
     {
-        byte[] data;
-        try
+        foreach (var tail in TailSizes)
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            fs.Seek(Math.Max(0, fs.Length - TailBytes), SeekOrigin.Begin);
-            data = new byte[fs.Length - fs.Position];
-            fs.ReadExactly(data);
+            byte[] data;
+            bool whole;
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                fs.Seek(Math.Max(0, fs.Length - tail), SeekOrigin.Begin);
+                whole = fs.Position == 0;
+                data = new byte[fs.Length - fs.Position];
+                fs.ReadExactly(data);
+            }
+            catch { return null; }
+            if (LastRateLimits(data) is { } found) return found;
+            if (whole) return null;
         }
-        catch { return null; }
+        return null;
+    }
 
+    static (JsonNode Limits, DateTimeOffset? RecordedAt)? LastRateLimits(byte[] data)
+    {
         foreach (var line in Encoding.UTF8.GetString(data).Split('\n').Reverse())
         {
             if (!line.Contains("\"rate_limits\":")) continue;
@@ -529,6 +620,79 @@ public static class CodexReader
     }
 }
 
+// MARK: - Antigravity: agy -p /usage
+
+/// 웹 페이지가 없고 CLI 가 보여준다. 슬래시 명령이라 모델을 부르지 않는다 (한도를 쓰지 않는다).
+///   Gemini Models	Weekly Limit Remaining	74%	2026-12-21T01:08:13Z
+///   Claude and GPT models	Five Hour Limit Remaining	100%	(빈칸 = 아직 안 열린 창)
+/// gemini.google.com/usage 의 한도와는 따로 센다.
+public static class AntigravityReader
+{
+    public static List<UsageWindow> Windows(string output, DateTimeOffset now)
+    {
+        var rows = new List<(string Scope, UsageWindow Window)>();
+        foreach (var raw in output.Split('\n'))
+        {
+            var cols = raw.Split('\t').Select(c => c.Trim()).ToArray();
+            if (cols.Length < 3 || !double.TryParse(cols[2].Replace("%", ""), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var left)) continue;
+            var name = cols[1].ToLowerInvariant();
+            WindowKind inner = name.Contains("five hour") || name.Contains("5 hour") ? new WindowKind.Session(5)
+                : name.Contains("week") ? new WindowKind.Weekly() : new WindowKind.Other(cols[1]);
+            var scope = ScopeName(cols[0]);
+            var reset = cols.Length > 3 ? ClaudeReader.ParseDate(cols[3]) : null;
+            rows.Add((scope, new UsageWindow(new WindowKind.Scoped(scope, inner), 100 - left, reset).Current(now)));
+        }
+        // 묶음마다 5시간 창을 주간보다 위에 둔다. agy 는 주간을 먼저 찍는다.
+        return rows.Select(r => r.Scope).Distinct()
+            .SelectMany(s => rows.Where(r => r.Scope == s).OrderBy(r => r.Window.Kind.IsSession ? 0 : 1).Select(r => r.Window))
+            .ToList();
+    }
+
+    /// "Gemini Models" → "Gemini", "Claude and GPT models" → "Claude·GPT"
+    static string ScopeName(string group) =>
+        group.Replace(" models", "", StringComparison.OrdinalIgnoreCase).Replace(" and ", "·");
+
+    /// agy 가 없으면 null — 그 사람에게는 Antigravity 칸을 띄우지 않는다.
+    /// ponytail: PATH 와 ~/.local/bin 만 본다. Windows 설치 위치는 실기기에서 확인 전이다.
+    public static string? FindBinary()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var dirs = new[] { Path.Combine(home, ".local", "bin") }
+            .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
+        return dirs.Where(d => d.Length > 0)
+            .SelectMany(d => new[] { Path.Combine(d, "agy.exe"), Path.Combine(d, "agy") })
+            .FirstOrDefault(File.Exists);
+    }
+
+    /// 6초쯤 걸리므로 웹 갱신 주기에 맞춰 부른다.
+    public static ProviderUsage? Read(DateTimeOffset now, string? binary = null)
+    {
+        binary ??= FindBinary();
+        if (binary == null) return null;
+        // 작업 폴더를 비워둔 전용 폴더로 둔다. agy 는 작업 폴더를 들여다본다.
+        var work = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TokenUsage", "agy");
+        try
+        {
+            Directory.CreateDirectory(work);
+            var psi = new System.Diagnostics.ProcessStartInfo(binary)
+            {
+                WorkingDirectory = work, UseShellExecute = false, CreateNoWindow = true,   // 5분마다 콘솔 창이 번쩍이면 안 된다
+                RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            foreach (var a in new[] { "-p", "/usage", "--sandbox" }) psi.ArgumentList.Add(a);
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            var output = p.StandardOutput.ReadToEndAsync();
+            _ = p.StandardError.ReadToEndAsync();   // 안 비우면 버퍼가 차서 멈춘다
+            if (!p.WaitForExit(60_000)) { p.Kill(entireProcessTree: true); return ProviderUsage.Unavailable(Provider.Antigravity, L10n.AgyUnreadable); }
+            var ws = Windows(output.Result, now);
+            return ws.Count == 0 ? ProviderUsage.Unavailable(Provider.Antigravity, L10n.AgyUnreadable)
+                                 : new ProviderUsage(Provider.Antigravity, ws, now);
+        }
+        catch { return ProviderUsage.Unavailable(Provider.Antigravity, L10n.AgyUnreadable); }
+    }
+}
+
 // MARK: - 문자열 (한국어·영어, 시스템 언어를 따른다)
 
 public static class L10n
@@ -544,6 +708,7 @@ public static class L10n
         WindowKind.WeeklyAllModels => Pick("주간 · 모든 모델", "Weekly · all models"),
         WindowKind.WeeklyScoped w => Pick($"주간 · {w.Model}", $"Weekly · {w.Model}"),
         WindowKind.Other o => o.Raw,
+        WindowKind.Scoped s => $"{s.Scope} · {Label(s.Inner)}",
         _ => "?",
     };
 
@@ -564,6 +729,8 @@ public static class L10n
     public static string ConfigUnreadable => Pick("~/.claude.json 을 읽지 못함", "couldn't read ~/.claude.json");
     public static string NoSessionLogs => Pick("세션 로그 없음", "no session logs");
     public static string NoUsageRecord => Pick("사용량 기록 없음", "no usage records");
+    public static string AgyUnreadable => Pick("agy /usage 를 못 읽음 — 터미널에서 agy 로그인을 확인하세요",
+                                               "couldn't read agy /usage — check you're signed in to agy");
 
     public static string Refresh => Pick("새로 고침", "Refresh");
     public static string Refreshing => Pick("갱신 중…", "Refreshing…");

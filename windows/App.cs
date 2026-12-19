@@ -247,7 +247,8 @@ sealed class WebReader(Provider provider, string url, string title, string host,
             var finalUrl = v.CoreWebView2.Source;
             if (IsLoginUrl(finalUrl)) return ProviderUsage.Unavailable(provider, LoginNote);
             text = await PageText(v) ?? "";
-            Log.Write($"    {provider} 실패: url={finalUrl} / 본문={(text.Length == 0 ? "(비어 있음)" : text[..Math.Min(300, text.Length)].ReplaceLineEndings(" / "))}");
+            // 전문을 남긴다. 벤더가 페이지를 바꿨을 때 새 모양을 보려면 앞부분 300자로는 모자랐다.
+            Log.Write($"    {provider} 실패: url={finalUrl} / 본문={(text.Length == 0 ? "(비어 있음)" : text.ReplaceLineEndings(" / "))}");
             if (isLoaded(text)) return ProviderUsage.Unavailable(provider, L10n.PageChanged);
             return ProviderUsage.Unavailable(provider,
                 L10n.PageUnreadable(Uri.TryCreate(finalUrl, UriKind.Absolute, out var u) ? u.Host : "?"));
@@ -270,7 +271,7 @@ sealed class WebReader(Provider provider, string url, string title, string host,
     {
         [Provider.Claude] = new(Provider.Claude, "https://claude.ai/settings/usage", "Claude", "claude.ai",
             ClaudeWebParse.IsLoaded, (t, n) => (ClaudeWebParse.Windows(t, n, TimeZoneInfo.Local), ClaudeWebParse.Plan(t))),
-        [Provider.Codex] = new(Provider.Codex, "https://chatgpt.com/codex/cloud/settings/analytics#usage", "ChatGPT", "chatgpt.com",
+        [Provider.Codex] = new(Provider.Codex, "https://chatgpt.com/settings/usage", "ChatGPT", "chatgpt.com",
             CodexWebParse.IsLoaded, (t, n) => (CodexWebParse.Windows(t, n, TimeZoneInfo.Local), CodexWebParse.Plan(t))),
         // hl=en 고정: 페이지 언어가 바뀌면 파서가 깨진다.
         [Provider.Gemini] = new(Provider.Gemini, "https://gemini.google.com/usage?hl=en", "Gemini", "gemini.google.com",
@@ -367,7 +368,8 @@ sealed class TrayApp : ApplicationContext
     /// 로컬 파일(~/.claude.json, ~/.codex/sessions)에서 읽는 폴백. 웹 로그인 전에도 뭔가는 보여준다.
     static Task<List<ProviderUsage>> LocalFallbacks(DateTimeOffset now, IEnumerable<Provider> needed)
     {
-        var list = needed.Where(p => p != Provider.Gemini).ToList();   // Gemini 는 로컬 출처가 없다
+        // 로컬 파일 출처가 있는 건 Claude·Codex 뿐이다. Antigravity 는 웹 갱신 때 agy 로 읽는다.
+        var list = needed.Where(p => p is Provider.Claude or Provider.Codex).ToList();
         return Task.Run(() => list.Select(p => p == Provider.Claude ? ClaudeReader.Read(now) : CodexReader.Read(now)).ToList());
     }
 
@@ -379,6 +381,8 @@ sealed class TrayApp : ApplicationContext
             if (live.ContainsKey(f.Provider)) continue;
             Replace(f with { Note = webNote.GetValueOrDefault(f.Provider) ?? f.Note });
         }
+        // 웹·agy 로 읽은 값은 다음 조회까지 그대로다. 그 사이 리셋 시각이 지나면 비워서 보여준다.
+        foreach (var u in usages.Where(u => u.Windows.Any(w => w.ResetsAt <= now)).ToList()) Replace(u.Current(now));
         if (Settings.NotifyNearLimit) CheckLimits();
         Render();
     }
@@ -393,7 +397,7 @@ sealed class TrayApp : ApplicationContext
             // 웹이 리셋 시각을 빠뜨렸을 때 채우려고 실시간 여부와 무관하게 읽는다.
             var fallbacks = (await LocalFallbacks(now, Enum.GetValues<Provider>())).ToDictionary(u => u.Provider);
 
-            foreach (var provider in Enum.GetValues<Provider>())
+            foreach (var provider in readers.Keys)
             {
                 refreshingProvider = provider;
                 Render();
@@ -426,6 +430,14 @@ sealed class TrayApp : ApplicationContext
                 webNote[provider] = $"{result.Note ?? L10n.FetchFailed} · {L10n.ShowingLocal}";
                 Replace(fallback with { Note = webNote[provider] });
             }
+
+            // agy 가 없으면 Antigravity 칸을 아예 띄우지 않는다.
+            refreshingProvider = Provider.Antigravity;
+            Render();
+            var agy = await Task.Run(() => AntigravityReader.Read(DateTimeOffset.Now));
+            Log.Write($"  Antigravity: {(agy == null ? "agy 없음" : agy.Note ?? string.Join(" | ", agy.Windows.Select(w => $"{w.Label} {w.Summary(now)}")))}");
+            if (agy != null) Replace(agy);
+            else usages = usages.Where(u => u.Provider != Provider.Antigravity).ToList();
         }
         finally
         {
@@ -545,12 +557,13 @@ sealed class TrayApp : ApplicationContext
             {
                 var row = new ToolStripMenuItem(w.Label)
                 {
-                    ShortcutKeyDisplayString = w.Summary(now),
+                    ShortcutKeyDisplayString = w.Summary(now, u.Provider.ShowsRemaining()),
                     ForeColor = Alert(w.Severity, !dark) ?? SystemColors.MenuText,
                 };
                 menu.Items.Add(row);
                 if (w.UsedPercent is not double used) continue;
-                var bar = new UsageBar(used,
+                // 벤더 화면처럼 남은 쪽을 채우는 제공자가 있다. 색은 여전히 쓴 양으로 정한다.
+                var bar = new UsageBar(u.Provider.ShowsRemaining() ? 100 - used : used,
                     Alert(w.Severity, !dark) ?? (dark ? Color.FromArgb(10, 132, 255) : Color.FromArgb(0, 122, 255)),
                     dark ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(30, 0, 0, 0));
                 row.Tag = bar;
@@ -567,11 +580,11 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(L10n.Refresh, null, (_, _) => RefreshAll()).Enabled = !refreshingWeb;
 
         // 실시간 값이 없는 제공자는 로그인 메뉴를 항상 보여준다.
-        foreach (var p in Enum.GetValues<Provider>().Where(p => !live.ContainsKey(p)))
+        foreach (var p in readers.Keys.Where(p => !live.ContainsKey(p)))
             menu.Items.Add(L10n.SignIn(p.ToString()), null, (_, _) => readers[p].ShowLogin());
 
         var open = new ToolStripMenuItem(L10n.OpenUsagePage);
-        foreach (var p in Enum.GetValues<Provider>())
+        foreach (var p in readers.Keys)
             open.DropDownItems.Add(p.ToString(), null, (_, _) => OpenInBrowser(readers[p].Url));
         menu.Items.Add(open);
         menu.Items.Add(new ToolStripSeparator());
@@ -622,6 +635,12 @@ sealed class TrayApp : ApplicationContext
                 new(new WindowKind.Session(null), 8, now.AddMinutes(52)),
                 new(new WindowKind.Weekly(), 21, now.AddDays(5)),
             ], now, "PRO"),
+            new(Provider.Antigravity, [
+                new(new WindowKind.Scoped("Gemini", new WindowKind.Session(5)), 18, now.AddMinutes(130)),
+                new(new WindowKind.Scoped("Gemini", new WindowKind.Weekly()), 26, now.AddDays(2)),
+                new(new WindowKind.Scoped("Claude·GPT", new WindowKind.Session(5)), 0, null),
+                new(new WindowKind.Scoped("Claude·GPT", new WindowKind.Weekly()), 0, null),
+            ], now),
         ];
 
         var original = L10n.IsKorean;

@@ -4,7 +4,7 @@
 
 # TokenUsage
 
-**Claude · Codex · Gemini 한도를 메뉴바에서 항상 최신으로.**
+**Claude · Codex · Gemini · Antigravity 한도를 메뉴바에서 항상 최신으로.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey)
@@ -30,11 +30,11 @@
   <img src="docs/menubar-urgent-ko-light.png" width="170" alt="가장 급한 한도를 표시한 메뉴바">
 </picture>
 
-세 서비스를 한 번에 보고 싶으면 이렇게도 됩니다.
+모든 서비스를 한 번에 보고 싶으면 이렇게도 됩니다.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/menubar-all-ko-dark.png">
-  <img src="docs/menubar-all-ko-light.png" width="181" alt="세 서비스를 모두 표시한 메뉴바">
+  <img src="docs/menubar-all-ko-light.png" width="236" alt="모든 서비스를 표시한 메뉴바">
 </picture>
 
 모든 수치는 각 벤더의 사용량 페이지에서 그대로 가져옵니다. **추정값이 없습니다.**
@@ -124,7 +124,7 @@ TEAM_ID=팀ID ./build.sh --install
 
 | 항목 | 설명 |
 |---|---|
-| **메뉴바에 표시할 것** | 한도에 가장 가까운 하나만, 또는 세 서비스 전부. 각 선택지가 지금 내 실제 수치로 미리보기를 보여줘서, 고르기 전에 어떻게 될지 알 수 있습니다. |
+| **메뉴바에 표시할 것** | 한도에 가장 가까운 하나만, 또는 서비스 전부. 각 선택지가 지금 내 실제 수치로 미리보기를 보여줘서, 고르기 전에 어떻게 될지 알 수 있습니다. |
 | **갱신 주기** | 2 / 5 / 15 / 30분. 갱신할 때마다 벤더 페이지를 실제로 열기 때문에 짧게 잡는 게 공짜는 아닙니다. 바꾸면 즉시 한 번 갱신합니다. |
 | **로그인 시 자동 실행** | 부팅 시 자동 시작. 기본 켜짐. 끄면 계속 꺼진 상태로 둡니다. |
 | **한도 임박 시 알림** | 어느 한도든 80%, 95%를 넘으면 알림. |
@@ -189,11 +189,12 @@ Windows 10·11 이 필요하고, 이 버전들에 기본으로 깔려 있는 Mic
 |---|---|---|---|
 | **Claude** | 5시간 · 주간 · 주간(모델별) | `claude.ai/settings/usage` (숨은 웹뷰) | 5분 |
 | | *폴백* | `~/.claude.json` 의 `cachedUsageUtilization` | `/usage` 실행 시에만 |
-| **Codex** | 5시간 · 주간 | `chatgpt.com/codex/.../analytics#usage` (숨은 웹뷰) | 5분 |
+| **Codex** | 5시간 · 주간 | `chatgpt.com/settings/usage` (숨은 웹뷰) | 5분 |
 | | *폴백* | `~/.codex/sessions/**/*.jsonl` 의 `rate_limits` | Codex 쓸 때마다 |
 | **Gemini** | 현재 · 주간 | `gemini.google.com/usage` (숨은 웹뷰) | 5분 |
+| **Antigravity** | 5시간 · 주간 (Gemini 모델, Claude·GPT 모델 따로) | `agy -p /usage` (Antigravity CLI) | 5분 |
 
-아이콘은 맥에 설치된 앱(Claude.app · ChatGPT.app · Gemini.app)에서 `NSWorkspace` 로
+아이콘은 맥에 설치된 앱(Claude.app · ChatGPT.app · Gemini.app · Antigravity.app)에서 `NSWorkspace` 로
 가져옵니다. 로고 이미지를 번들에 넣지 않습니다. 앱이 없으면 짧은 글자로 대체됩니다.
 
 ## 개인정보
@@ -255,8 +256,10 @@ cat /tmp/tokenusage-debug.log
 만들면서 틀렸던 것과 그걸 어떻게 알았는지는 **[DEVLOG.md](DEVLOG.md)** 에 정리해뒀습니다.
 아래는 요약입니다.
 
-### 패널은 "사용한 양", 메뉴바는 "남은 양"
-세 벤더 모두 사용량 기준으로 보고하므로 패널은 그 방향 그대로 둬서 벤더 화면과 바로 대조됩니다.
+### 서비스마다 그 사이트가 보여주는 방식 그대로
+claude.ai·Gemini 는 쓴 양을, chatgpt.com·Antigravity 는 남은 양을 보여줍니다. 패널도 서비스마다
+그 방향을 따르고("Claude 34%", "Codex 85% 남음") 막대도 같은 쪽을 채워서, 벤더 화면과 나란히 놓고
+대조할 수 있습니다. 색은 언제나 쓴 양 기준입니다: 80% 넘으면 주황, 95% 넘으면 빨강.
 메뉴바는 흘끗 보는 자리라 "얼마나 남았나"를 보여줍니다. 패널의 반올림한 숫자에서 빼므로 두 값의
 합은 항상 100입니다.
 
@@ -283,6 +286,9 @@ ClaudeReader 290줄 → 127줄, 테스트 22초 → 0.05초.
 
 - **웹 파싱은 렌더된 텍스트를 읽습니다.** 벤더가 페이지를 바꾸면 깨지고, 로컬 폴백이 있으면
   그쪽으로 떨어집니다. Claude 파서는 한국어·영어를 받고, Gemini는 `hl=en` 으로 고정했습니다.
+- **Antigravity 는 CLI 가 있어야 합니다.** 수치는 `agy -p /usage` 에서 오고, 한도를 쓰지 않습니다.
+  `agy` 가 없으면(`~/.local/bin`, Homebrew, `PATH`) Antigravity 칸이 나오지 않습니다. 여기의 Gemini
+  한도는 `gemini.google.com` 의 한도와 따로 셉니다.
 - **Gemini는 폴백이 없습니다.** 로컬에 아무것도 없어서 로그인 전에는 비어 있습니다.
 - **Codex 로컬 폴백은 이 맥의 세션만 반영합니다.** 웹 경로가 있는 이유가 그것입니다.
   단일 기기 계정에서는 로컬과 웹이 정확히 일치하는 걸 확인했습니다.

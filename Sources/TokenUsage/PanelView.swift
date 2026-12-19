@@ -11,7 +11,9 @@ struct PanelView: View {
                 ProviderSection(
                     usage: usage,
                     onLogin: { model.login(to: usage.provider) },
-                    onOpenPage: { model.openUsagePage(for: usage.provider) })
+                    // Antigravity 는 사용량 웹 페이지가 없다. 눌러도 아무 일 없는 화살표를 두지 않는다.
+                    onOpenPage: model.hasUsagePage(usage.provider)
+                        ? { model.openUsagePage(for: usage.provider) } : nil)
             }
 
             Divider().padding(.vertical, 12)
@@ -126,7 +128,7 @@ struct PanelView: View {
 private struct ProviderSection: View {
     let usage: ProviderUsage
     let onLogin: () -> Void
-    let onOpenPage: () -> Void
+    let onOpenPage: (() -> Void)?
 
     @State private var hovering = false
 
@@ -141,9 +143,9 @@ private struct ProviderSection: View {
                 .background(RoundedRectangle(cornerRadius: 6)
                     .fill(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear)))
                 .contentShape(RoundedRectangle(cornerRadius: 6))
-                .onHover { hovering = $0 }
-                .onTapGesture(perform: onOpenPage)
-                .help(L10n.openUsagePage)
+                .onHover { hovering = onOpenPage != nil && $0 }
+                .onTapGesture { onOpenPage?() }
+                .help(onOpenPage == nil ? "" : L10n.openUsagePage)
                 .padding(.horizontal, -6)
 
             if let note = usage.note {
@@ -175,13 +177,15 @@ private struct ProviderSection: View {
                         .foregroundStyle(.secondary)
                 }
                 // 눌린다는 걸 알리는 표식. 가리키면 진해진다.
-                Image(systemName: "arrow.up.right.square")
-                    .font(.system(size: 11))
-                    .foregroundStyle(hovering ? .secondary : .tertiary)
+                if onOpenPage != nil {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 11))
+                        .foregroundStyle(hovering ? .secondary : .tertiary)
+                }
             }
 
             ForEach(usage.windows, id: \.kind.id) { window in
-                WindowRow(window: window)
+                WindowRow(window: window, remaining: usage.provider.showsRemaining)
             }
 
             // 이 수치가 언제 기준인지 항상 밝힌다.
@@ -202,6 +206,8 @@ private struct ProviderSection: View {
 
 private struct WindowRow: View {
     let window: UsageWindow
+    /// 벤더 화면처럼 남은 쪽으로 보여준다 (글자도 막대도). 색은 여전히 쓴 양으로 정한다.
+    let remaining: Bool
 
     /// 평소에는 파랑. 많이 썼을 때만 경고색으로 넘어간다.
     private var tint: Color {
@@ -218,7 +224,7 @@ private struct WindowRow: View {
                 Text(window.label)
                     .font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 8)
-                Text(window.summary())
+                Text(window.summary(remaining: remaining))
                     .font(.system(size: 12))
                     .foregroundStyle(window.severity == .normal ? .secondary : tint)
             }
@@ -229,7 +235,7 @@ private struct WindowRow: View {
                     if let used = window.usedPercent {
                         Capsule().fill(tint)
                             // 0%일 때도 존재를 보이게 최소 폭을 준다.
-                            .frame(width: max(4, geo.size.width * used / 100))
+                            .frame(width: max(4, geo.size.width * (remaining ? 100 - used : used) / 100))
                     }
                 }
             }
@@ -257,6 +263,8 @@ private struct MenuBarChoice: View {
                 MenuBarLabel(model: model, style: style, iconSize: 13)
             }
             .font(.system(size: 11))
+            // 메뉴바 모습이 줄바꿈되면 안 된다 ("66 / %"). 좁으면 설명 쪽이 줄어든다.
+            .fixedSize()
 
             Text(style == .urgent ? L10n.styleUrgentHint : L10n.styleAllHint)
                 .font(.caption2)

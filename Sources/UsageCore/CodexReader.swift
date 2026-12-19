@@ -11,7 +11,9 @@ public enum CodexReader {
     }
 
     /// 파일 끝에서 이만큼만 읽어서 마지막 rate_limits를 찾는다. 세션 파일이 커도 싸게 끝난다.
-    private static let tailBytes = 1 << 20
+    /// 못 찾으면 넓혀서 다시 본다. 한 줄이 수 MB인 도구 출력(실측 5.6MB)이 마지막 기록 뒤에 붙으면
+    /// 1MB 안에 기록이 없어서, 이 세션을 건너뛰고 옛 세션의 수치를 보여줬다.
+    private static let tailSizes = [1 << 20, 1 << 23, 1 << 26]
 
     /// JSON 숫자가 Int로 올지 Double로 올지 단정하지 않는다.
     static func number(_ value: Any?) -> Double? {
@@ -58,10 +60,17 @@ public enum CodexReader {
         guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? fh.close() }
         let size = (try? fh.seekToEnd()) ?? 0
-        let start = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
-        try? fh.seek(toOffset: start)
-        guard let data = try? fh.readToEnd(), !data.isEmpty else { return nil }
+        for tail in tailSizes {
+            let start = size > UInt64(tail) ? size - UInt64(tail) : 0
+            try? fh.seek(toOffset: start)
+            guard let data = try? fh.readToEnd(), !data.isEmpty else { return nil }
+            if let found = lastRateLimits(in: data) { return found }
+            if start == 0 { return nil }
+        }
+        return nil
+    }
 
+    private static func lastRateLimits(in data: Data) -> (limits: [String: Any], recordedAt: Date?)? {
         let marker = Data(#""rate_limits":"#.utf8)
         for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
             let line = Data(line)

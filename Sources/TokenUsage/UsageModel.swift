@@ -126,16 +126,15 @@ final class UsageModel: ObservableObject {
     /// 이미 실시간 값이 있는 제공자는 건너뛴다. CodexReader 는 ~/.codex/sessions 디렉터리
     /// 전체를 훑으므로, 쓰지도 않을 값을 10초마다 읽을 이유가 없다.
     private func localFallbacks(now: Date, skippingLive: Bool = true) async -> [ProviderUsage] {
-        let needed = Provider.allCases.filter { p in
-            p != .gemini && (!skippingLive || live[p] == nil)   // Gemini 는 로컬 출처가 없다
-        }
+        // 로컬 파일 출처가 있는 건 Claude·Codex 뿐이다. Antigravity 는 웹 갱신 때 agy 로 읽는다.
+        let needed = [Provider.claude, .codex].filter { p in !skippingLive || live[p] == nil }
         guard !needed.isEmpty else { return [] }
         return await Task.detached(priority: .utility) {
             needed.compactMap { provider in
                 switch provider {
                 case .claude: return ClaudeReader.read(now: now)
                 case .codex: return CodexReader.read(now: now)
-                case .gemini: return nil
+                default: return nil
                 }
             }
         }.value
@@ -152,6 +151,8 @@ final class UsageModel: ObservableObject {
                                   updatedAt: fallback.updatedAt, plan: fallback.plan,
                                   note: webNote[fallback.provider] ?? fallback.note))
         }
+        // 웹·agy 로 읽은 값은 다음 조회까지 그대로다. 그 사이 리셋 시각이 지나면 비워서 보여준다.
+        for usage in usages where usage.current(at: now) != usage { replace(usage.current(at: now)) }
         if notifyNearLimit { notifier.check(usages) }
         Self.debug("메뉴바 = \"\(menuBarText)\" / 실시간=\(live.keys.map(\.rawValue).sorted())")
     }
@@ -204,8 +205,19 @@ final class UsageModel: ObservableObject {
                                   updatedAt: fallback.updatedAt, plan: fallback.plan,
                                   note: webNote[provider]))
         }
+        await refreshAntigravity()
         refreshingProvider = nil
         Self.debug("웹 갱신 완료: 실시간=\(live.keys.map(\.rawValue).sorted())")
+    }
+
+    /// agy 가 없으면 Antigravity 칸을 아예 띄우지 않는다.
+    private func refreshAntigravity() async {
+        refreshingProvider = .antigravity
+        let result = await Task.detached(priority: .utility) { AntigravityReader.read() }.value
+        Self.debug("  Antigravity: " + (result.map { u in
+            u.windows.isEmpty ? (u.note ?? "실패") : u.windows.map { "\($0.label) \($0.summary())" }.joined(separator: " | ")
+        } ?? "agy 없음"))
+        if let result { replace(result) } else { usages.removeAll { $0.provider == .antigravity } }
     }
 
     func refreshAll() {
@@ -219,6 +231,8 @@ final class UsageModel: ObservableObject {
     // MARK: - 로그인 항목
 
     func login(to provider: Provider) { webReaders[provider]?.showLogin() }
+
+    func hasUsagePage(_ provider: Provider) -> Bool { webReaders[provider] != nil }
 
     /// 기본 브라우저에서 벤더 사용량 페이지를 연다.
     /// 앱 웹뷰가 막히거나 수치가 의심스러울 때 직접 대조할 수 있어야 한다.
@@ -292,7 +306,7 @@ final class UsageModel: ObservableObject {
 
     /// 웹 로그인이 아직 안 된 제공자들. 패널 하단에 항상 보여줘서 찾을 수 있게 한다.
     var providersNeedingLogin: [Provider] {
-        Provider.allCases.filter { live[$0] == nil }
+        Provider.allCases.filter { webReaders[$0] != nil && live[$0] == nil }
     }
 
     private func replace(_ u: ProviderUsage) {

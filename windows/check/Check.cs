@@ -279,7 +279,7 @@ L10n.IsKorean = true;
     Eq(w[1].ResetsAt, D(2026, 9, 19, 21, 57), "codex web weekly reset");
     Eq(CodexWebParse.Plan(page), "PLUS", "codex web plan");
     Eq(CodexWebParse.Plan("로그인하세요"), null, "codex web no plan");
-    Eq(CodexWebParse.ParseReset("주간 사용 한도", seoul), null, "label is not reset");
+    Eq(CodexWebParse.ParseReset("주간 사용 한도", DateTimeOffset.Now, seoul), null, "label is not reset");
     Eq(CodexWebParse.Windows("Log in to ChatGPT", DateTimeOffset.Now, seoul).Count, 0, "codex web not logged in");
 }
 
@@ -350,6 +350,110 @@ L10n.IsKorean = true;
     Eq(L10n.Label(new WindowKind.Session(5)), "5-hour limit", "english label");
     Eq(W(new WindowKind.Session(5), 11, now.AddHours(3).AddMinutes(10)).Summary(now), "11% · resets in 3h", "english summary");
     L10n.IsKorean = true;
+}
+
+// --- 2026-12 페이지 · Antigravity · 남은 비율 표시 (Tests/UsageCoreTests 의 December2026PageTests 와 같다)
+{
+    string Join<T>(IEnumerable<T> xs) => string.Join(", ", xs);
+    var claudePage = """
+    설정
+    계정
+    결제
+    사용량
+    화면 모드
+    사용량
+    Max
+    새로운 한 주입니다. 주간 한도의 1%를 사용했습니다.
+    현재 세션
+    오후 2:50에 초기화
+    현재: 5시간 중 45분
+    3%
+    이번 주
+    (일요일) 오후 12:00에 초기화
+    현재: 7일 중 6일째
+    1%
+    Claude Code
+    1%
+    Fable
+    주간 한도의 최대 50%
+    (일요일) 오후 12:00에 초기화
+    현재: 7일 중 6일째
+    Fable 한도의 0%
+    대신 부담해 드리는 사용량
+    Claude Duet 크레딧
+    (일) 오후 12:00에 초기화
+    US$28.92 / US$500 사용됨
+    제한 초기화
+    Fable 초기화
+    무료로 초기화
+    마지막 업데이트: 1분 이내
+    """;
+    var now = D(2026, 12, 19, 10, 35);
+    var c = ClaudeWebParse.Windows(claudePage, now, seoul);
+    Eq(Join(c.Select(w => w.Kind.Id)), "session:5, weekly:all, weekly:Fable", "claude 2026-12 kinds");
+    Eq(Join(c.Select(w => w.UsedPercent)), "3, 1, 0", "claude 2026-12 %");
+    Eq(c[0].ResetsAt, D(2026, 12, 19, 14, 50), "claude 2026-12 session reset");
+    Eq(c[2].ResetsAt, D(2026, 12, 20, 12, 0), "claude 2026-12 Fable reset");
+    Eq(ClaudeWebParse.Plan(claudePage), "Max", "claude plan ignores sidebar");
+    Eq(ClaudeWebParse.Plan("Usage\nYour usage limits\nCurrent session"), null, "claude plan not 'Your usage limits'");
+    var icon = ClaudeWebParse.Windows("Current session\nResets 2:50 PM\n3% used\nCurrent week\n\u24D8\nResets Sun 12:00 PM\n34% used",
+        D(2026, 12, 18, 18, 17), seoul);
+    Eq(Join(icon.Select(w => w.Kind.Id)), "session:5, weekly:all", "claude skips icon label");
+    Eq(icon[1].ResetsAt, D(2026, 12, 20, 12, 0), "claude Sun abbr");
+    Eq(ClaudeWebParse.Kind("Opus only"), new WindowKind.WeeklyScoped("Opus"), "claude 'Opus only'");
+
+    var chatgptPage = """
+    사용량
+    내 플랜
+    ChatGPT Plus
+    월 ₩29,000
+    플랜 사용 한도
+    ChatGPT와 Codex 전체에서 함께 사용합니다. 더 많이 사용하려면
+    5시간 단위 한도
+    4시간 32분 후 초기화됩니다
+    85% 남음
+    주간 사용 한도
+    3일 21시간 후 초기화됩니다
+    73% 남음
+    사용 한도 초기화
+    0크레딧 남음
+    최대 40% 할인
+    """;
+    var t = D(2026, 12, 19, 10, 0);
+    var g = CodexWebParse.Windows(chatgptPage, t, seoul);
+    Eq(Join(g.Select(w => w.Kind.Id)), "session:5, weekly", "chatgpt 2026-12 kinds");
+    Eq(Join(g.Select(w => w.UsedPercent)), "15, 27", "chatgpt 2026-12 used");
+    Eq(g[0].ResetsAt, D(2026, 12, 19, 14, 32), "chatgpt relative reset");
+    Eq(g[1].ResetsAt, D(2026, 12, 23, 7, 0), "chatgpt relative days");
+    Eq(CodexWebParse.Plan(chatgptPage), "PLUS", "chatgpt 'ChatGPT Plus'");
+    Eq(RelativeReset("Resets in 4 hr 12 min", t), D(2026, 12, 19, 14, 12), "relative english");
+    Eq(RelativeReset("5시간 단위 한도", t), null, "label is not relative reset");
+
+    var agy = AntigravityReader.Windows(
+        "Gemini Models\tWeekly Limit Remaining\t74%\t2026-12-21T01:08:13Z\n" +
+        "Gemini Models\tFive Hour Limit Remaining\t99%\t2026-12-19T06:42:29Z\n" +
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t\n" +
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n", D(2026, 12, 19, 11, 0));
+    Eq(Join(agy.Select(w => w.Label)), "Gemini · 5시간 한도, Gemini · 주간 한도, Claude·GPT · 5시간 한도, Claude·GPT · 주간 한도", "agy labels");
+    Eq(Join(agy.Select(w => w.UsedPercent)), "1, 26, 0, 0", "agy used");
+    Eq(agy[0].Kind.IsSession, true, "agy session counts as session");
+    Eq(agy[0].Kind.Id == agy[2].Kind.Id, false, "agy scoped ids differ");
+    Eq(AntigravityReader.Windows("Not signed in", t).Count, 0, "agy junk");
+
+    var win = W(new WindowKind.Session(5), 15, D(2026, 12, 19, 14, 32));
+    Eq(win.Summary(t, remaining: true), "85% 남음 · 4시간 후 초기화", "remaining summary");
+    Eq(Provider.Codex.ShowsRemaining() && Provider.Antigravity.ShowsRemaining() && !Provider.Claude.ShowsRemaining(), true, "who shows remaining");
+    var stale = new ProviderUsage(Provider.Claude, [W(new WindowKind.Session(5), 89, D(2026, 12, 19, 9, 0))], null).Current(t);
+    Eq(stale.Windows[0].UsedPercent, 0.0, "passed reset empties web value");
+
+    // 마지막 기록 뒤에 1MB 넘는 줄이 붙어도 이 세션의 값을 읽는다.
+    var dir = Path.Combine(Path.GetTempPath(), "tu-check-" + Guid.NewGuid());
+    Directory.CreateDirectory(dir);
+    File.WriteAllText(Path.Combine(dir, "s.jsonl"),
+        "{\"payload\":{\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":42.0,\"window_minutes\":300,\"resets_at\":"
+        + DateTimeOffset.Now.AddHours(1).ToUnixTimeSeconds() + "}}}}\n" + "{\"text\":\"" + new string('x', 2 << 20) + "\"}\n");
+    Eq(CodexReader.Read(DateTimeOffset.Now, dir).Windows.FirstOrDefault()?.UsedPercent, 42.0, "codex behind huge line");
+    Directory.Delete(dir, true);
 }
 
 Console.WriteLine($"{checks - failures}/{checks} checks passed");
