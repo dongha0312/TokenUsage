@@ -9,12 +9,6 @@ namespace TokenUsage;
 
 public enum Provider { Claude, Codex, Gemini }
 
-public static class ProviderExt
-{
-    /// 벤더 화면이 "남은 비율"로 보여주는 제공자. 메뉴도 그 표현을 따른다 (막대도 남은 쪽을 채운다).
-    public static bool ShowsRemaining(this Provider p) => p is Provider.Codex;
-}
-
 /// 창의 종류. 파서는 벤더 문구가 아니라 의미를 넘긴다.
 public abstract record WindowKind
 {
@@ -66,10 +60,10 @@ public sealed record UsageWindow
         return L10n.Minutes(Math.Max(secs / 60, 1));
     }
 
-    /// `remaining` 이면 벤더 화면처럼 남은 쪽으로: "85% 남음 · 4시간 후 초기화".
-    public string Summary(DateTimeOffset now, bool remaining = false)
+    /// chatgpt.com 은 남은 비율을 보여주지만, 메뉴는 모든 서비스를 사용률 하나로 맞춘다.
+    public string Summary(DateTimeOffset now)
     {
-        var head = UsedPercent is double u ? (remaining ? L10n.Left(Usage.Remaining(u)) : $"{Usage.Round(u)}%") : "—";
+        var head = UsedPercent is double u ? $"{Usage.Round(u)}%" : "—";
         return TimeToReset(now) is string t ? L10n.ResetsIn(head, t) : head;
     }
 
@@ -647,14 +641,20 @@ public static class AntigravityReader
         return ws.OrderBy(w => w.Kind.IsSession ? 0 : 1).ToList();
     }
 
-    /// ponytail: PATH 와 ~/.local/bin 만 본다. Windows 설치 위치는 실기기에서 확인 전이다.
+    /// 설치 스크립트(irm https://antigravity.google/cli/install.ps1 | iex)는 %LOCALAPPDATA%\agy\bin 에 넣는다.
+    /// 그 폴더를 직접 보고, PATH 는 레지스트리에서 새로 읽는다. 앱이 켜진 뒤에 agy 를 깔면
+    /// 이 프로세스의 PATH 에는 아직 없기 때문이다 (1.2.0 은 이 둘이 없어서 agy 를 못 찾았다).
     public static string? FindBinary()
     {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var dirs = new[] { Path.Combine(home, ".local", "bin") }
-            .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
-        return dirs.Where(d => d.Length > 0)
-            .SelectMany(d => new[] { Path.Combine(d, "agy.exe"), Path.Combine(d, "agy") })
+        var paths = new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine }
+            .SelectMany(t => Environment.ExpandEnvironmentVariables(Environment.GetEnvironmentVariable("PATH", t) ?? "")
+                .Split(Path.PathSeparator));
+        return new[] { Path.Combine(local, "agy", "bin"), Path.Combine(local, "Antigravity"), Path.Combine(home, ".local", "bin") }
+            .Concat(paths)
+            .Where(d => d.Trim().Length > 0)
+            .Select(d => Path.Combine(d.Trim(), "agy.exe"))
             .FirstOrDefault(File.Exists);
     }
 

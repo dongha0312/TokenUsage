@@ -4,10 +4,6 @@ public enum Provider: String, CaseIterable, Sendable {
     case claude = "Claude"
     case codex = "Codex"
     case gemini = "Gemini"
-
-    /// 벤더 화면이 "남은 비율"로 보여주는 제공자. 패널도 그 표현을 따른다 (막대도 남은 쪽을 채운다).
-    /// chatgpt.com 은 "85% 남음" 으로, claude.ai·Gemini 는 사용한 비율로 보여준다.
-    public var showsRemaining: Bool { self == .codex }
 }
 
 /// 창의 종류. 파서는 벤더 페이지의 문구가 아니라 **의미**를 넘긴다.
@@ -79,9 +75,9 @@ public struct UsageWindow: Sendable, Equatable {
     }
 
     /// "11% · 3시간 후 초기화" / "11% · resets in 3h".
-    /// `remaining` 이면 벤더 화면처럼 남은 쪽으로: "89% 남음 · 3시간 후 초기화".
-    public func summary(now: Date = Date(), remaining: Bool = false) -> String {
-        let head = usedPercent.map { remaining ? L10n.left(remainingText($0)) : "\(Int($0.rounded()))%" } ?? "—"
+    /// chatgpt.com 은 남은 비율을 보여주지만, 패널은 모든 서비스를 사용률 하나로 맞춘다.
+    public func summary(now: Date = Date()) -> String {
+        let head = usedPercent.map { "\(Int($0.rounded()))%" } ?? "—"
         guard let t = timeToReset(now: now) else { return head }
         return L10n.resetsIn(head: head, time: t)
     }

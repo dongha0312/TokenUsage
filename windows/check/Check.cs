@@ -441,9 +441,8 @@ L10n.IsKorean = true;
     Eq(agy[0].Kind.Id == new WindowKind.Session(5).Id, false, "agy id differs from web Gemini");
     Eq(AntigravityReader.Windows("Not signed in", t).Count, 0, "agy junk");
 
-    var win = W(new WindowKind.Session(5), 15, D(2026, 12, 19, 14, 32));
-    Eq(win.Summary(t, remaining: true), "85% 남음 · 4시간 후 초기화", "remaining summary");
-    Eq(Provider.Codex.ShowsRemaining() && !Provider.Claude.ShowsRemaining() && !Provider.Gemini.ShowsRemaining(), true, "who shows remaining");
+    // chatgpt.com 은 "85% 남음" 이지만 메뉴는 다른 서비스처럼 사용률로 보여준다.
+    Eq(g[0].Summary(t), "15% · 4시간 후 초기화", "codex summary shows used like the others");
     var stale = new ProviderUsage(Provider.Claude, [W(new WindowKind.Session(5), 89, D(2026, 12, 19, 9, 0))], null).Current(t);
     Eq(stale.Windows[0].UsedPercent, 0.0, "passed reset empties web value");
 

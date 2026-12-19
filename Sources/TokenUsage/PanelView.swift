@@ -181,7 +181,7 @@ private struct ProviderSection: View {
             }
 
             ForEach(usage.windows, id: \.kind.id) { window in
-                WindowRow(window: window, remaining: usage.provider.showsRemaining)
+                WindowRow(window: window)
             }
 
             // 이 수치가 언제 기준인지 항상 밝힌다.
@@ -202,8 +202,6 @@ private struct ProviderSection: View {
 
 private struct WindowRow: View {
     let window: UsageWindow
-    /// 벤더 화면처럼 남은 쪽으로 보여준다 (글자도 막대도). 색은 여전히 쓴 양으로 정한다.
-    let remaining: Bool
 
     /// 평소에는 파랑. 많이 썼을 때만 경고색으로 넘어간다.
     private var tint: Color {
@@ -220,7 +218,7 @@ private struct WindowRow: View {
                 Text(window.label)
                     .font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 8)
-                Text(window.summary(remaining: remaining))
+                Text(window.summary())
                     .font(.system(size: 12))
                     .foregroundStyle(window.severity == .normal ? .secondary : tint)
             }
@@ -231,7 +229,7 @@ private struct WindowRow: View {
                     if let used = window.usedPercent {
                         Capsule().fill(tint)
                             // 0%일 때도 존재를 보이게 최소 폭을 준다.
-                            .frame(width: max(4, geo.size.width * (remaining ? 100 - used : used) / 100))
+                            .frame(width: max(4, geo.size.width * used / 100))
                     }
                 }
             }

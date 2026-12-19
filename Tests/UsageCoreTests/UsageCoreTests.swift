@@ -1165,13 +1165,11 @@ final class December2026PageTests: LocalizedTestCase {
         XCTAssertTrue(AntigravityReader.windows(from: "Not signed in").isEmpty)
     }
 
-    func testRemainingSummaryMatchesVendor() {
-        let w = UsageWindow(kind: .session(hours: 5), usedPercent: 15,
-                            resetsAt: date(2026, 12, 19, 14, 32))
-        XCTAssertEqual(w.summary(now: date(2026, 12, 19, 10, 0), remaining: true), "85% 남음 · 4시간 후 초기화")
-        XCTAssertEqual(w.summary(now: date(2026, 12, 19, 10, 0)), "15% · 4시간 후 초기화")
-        XCTAssertTrue(Provider.codex.showsRemaining)
-        XCTAssertFalse(Provider.claude.showsRemaining || Provider.gemini.showsRemaining)
+    /// chatgpt.com 은 "85% 남음" 으로 보여주지만 패널은 다른 서비스처럼 사용률로 보여준다.
+    func testCodexSummaryShowsUsedLikeTheOthers() {
+        let now = date(2026, 12, 19, 10, 0)
+        let w = CodexWebParse.windows(from: chatgptPage, now: now, calendar: seoul)
+        XCTAssertEqual(w.map { $0.summary(now: now) }, ["15% · 4시간 후 초기화", "27% · 3일 후 초기화"])
     }
 
     /// 웹에서 읽은 값은 다음 조회까지 그대로다. 리셋이 지나면 비워서 보여줘야 한다.
