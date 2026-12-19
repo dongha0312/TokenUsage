@@ -1156,12 +1156,12 @@ final class December2026PageTests: LocalizedTestCase {
         Claude and GPT models\tFive Hour Limit Remaining\t100%\t
         """
         let w = AntigravityReader.windows(from: out, now: date(2026, 12, 19, 11, 0))
-        XCTAssertEqual(w.map(\.label), ["Gemini · 5시간 한도", "Gemini · 주간 한도",
-                                        "Claude·GPT · 5시간 한도", "Claude·GPT · 주간 한도"])
-        XCTAssertEqual(w.map { $0.usedPercent ?? -1 }, [1, 26, 0, 0])
-        XCTAssertNil(w[2].resetsAt, "아직 안 열린 창")
+        // Claude·GPT 묶음은 Antigravity 안에서 쓰는 Google 쪽 한도라 Claude·Codex 칸과 상관없다. 버린다.
+        XCTAssertEqual(w.map(\.label), ["Antigravity · 5시간 한도", "Antigravity · 주간 한도"])
+        XCTAssertEqual(w.map { $0.usedPercent ?? -1 }, [1, 26])
+        XCTAssertEqual(w[0].resetsAt, ClaudeReader.parseDate("2026-12-19T06:42:29Z"))
         XCTAssertTrue(w[0].kind.isSession, "메뉴바가 세션 창으로 고를 수 있어야 한다")
-        XCTAssertNotEqual(w[0].kind.id, w[2].kind.id, "두 묶음의 5시간 창은 알림 키가 달라야 한다")
+        XCTAssertNotEqual(w[0].kind.id, WindowKind.session(hours: 5).id, "웹 Gemini 창과 알림 키가 달라야 한다")
         XCTAssertTrue(AntigravityReader.windows(from: "Not signed in").isEmpty)
     }
 
@@ -1170,7 +1170,7 @@ final class December2026PageTests: LocalizedTestCase {
                             resetsAt: date(2026, 12, 19, 14, 32))
         XCTAssertEqual(w.summary(now: date(2026, 12, 19, 10, 0), remaining: true), "85% 남음 · 4시간 후 초기화")
         XCTAssertEqual(w.summary(now: date(2026, 12, 19, 10, 0)), "15% · 4시간 후 초기화")
-        XCTAssertTrue(Provider.codex.showsRemaining && Provider.antigravity.showsRemaining)
+        XCTAssertTrue(Provider.codex.showsRemaining)
         XCTAssertFalse(Provider.claude.showsRemaining || Provider.gemini.showsRemaining)
     }
 

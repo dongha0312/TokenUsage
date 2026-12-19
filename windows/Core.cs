@@ -7,12 +7,12 @@ using System.Text.RegularExpressions;
 
 namespace TokenUsage;
 
-public enum Provider { Claude, Codex, Gemini, Antigravity }
+public enum Provider { Claude, Codex, Gemini }
 
 public static class ProviderExt
 {
     /// 벤더 화면이 "남은 비율"로 보여주는 제공자. 메뉴도 그 표현을 따른다 (막대도 남은 쪽을 채운다).
-    public static bool ShowsRemaining(this Provider p) => p is Provider.Codex or Provider.Antigravity;
+    public static bool ShowsRemaining(this Provider p) => p is Provider.Codex;
 }
 
 /// 창의 종류. 파서는 벤더 문구가 아니라 의미를 넘긴다.
@@ -24,7 +24,7 @@ public abstract record WindowKind
     public sealed record WeeklyAllModels : WindowKind;
     public sealed record WeeklyScoped(string Model) : WindowKind;
     public sealed record Other(string Raw) : WindowKind;
-    /// 한 제공자 안에서 따로 세는 묶음. Antigravity 는 "Gemini"와 "Claude·GPT"를 따로 센다.
+    /// 같은 제공자의 한도지만 다른 곳에서 따로 세는 것. Gemini 칸의 "Antigravity · 5시간 한도".
     public sealed record Scoped(string Scope, WindowKind Inner) : WindowKind;
 
     public bool IsSession => this is Session || this is Scoped { Inner.IsSession: true };
@@ -620,40 +620,33 @@ public static class CodexReader
     }
 }
 
-// MARK: - Antigravity: agy -p /usage
+// MARK: - Antigravity 의 Gemini 한도: agy -p /usage
 
 /// 웹 페이지가 없고 CLI 가 보여준다. 슬래시 명령이라 모델을 부르지 않는다 (한도를 쓰지 않는다).
 ///   Gemini Models	Weekly Limit Remaining	74%	2026-12-21T01:08:13Z
 ///   Claude and GPT models	Five Hour Limit Remaining	100%	(빈칸 = 아직 안 열린 창)
-/// gemini.google.com/usage 의 한도와는 따로 센다.
+/// gemini.google.com/usage 와 따로 센다 (같은 시각에 웹 0%, 이쪽 26%). 그래서 Gemini 칸에 "Antigravity · …" 줄로 붙인다.
+/// "Claude and GPT models" 는 Antigravity 안에서 쓰는 Claude·GPT 모델에 Google 이 주는 한도라 Claude·ChatGPT 구독과 상관없다. 읽지 않는다.
 public static class AntigravityReader
 {
     public static List<UsageWindow> Windows(string output, DateTimeOffset now)
     {
-        var rows = new List<(string Scope, UsageWindow Window)>();
+        var ws = new List<UsageWindow>();
         foreach (var raw in output.Split('\n'))
         {
             var cols = raw.Split('\t').Select(c => c.Trim()).ToArray();
-            if (cols.Length < 3 || !double.TryParse(cols[2].Replace("%", ""), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out var left)) continue;
+            if (cols.Length < 3 || !cols[0].StartsWith("gemini", StringComparison.OrdinalIgnoreCase)
+                || !double.TryParse(cols[2].Replace("%", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var left)) continue;
             var name = cols[1].ToLowerInvariant();
             WindowKind inner = name.Contains("five hour") || name.Contains("5 hour") ? new WindowKind.Session(5)
                 : name.Contains("week") ? new WindowKind.Weekly() : new WindowKind.Other(cols[1]);
-            var scope = ScopeName(cols[0]);
             var reset = cols.Length > 3 ? ClaudeReader.ParseDate(cols[3]) : null;
-            rows.Add((scope, new UsageWindow(new WindowKind.Scoped(scope, inner), 100 - left, reset).Current(now)));
+            ws.Add(new UsageWindow(new WindowKind.Scoped("Antigravity", inner), 100 - left, reset).Current(now));
         }
-        // 묶음마다 5시간 창을 주간보다 위에 둔다. agy 는 주간을 먼저 찍는다.
-        return rows.Select(r => r.Scope).Distinct()
-            .SelectMany(s => rows.Where(r => r.Scope == s).OrderBy(r => r.Window.Kind.IsSession ? 0 : 1).Select(r => r.Window))
-            .ToList();
+        // 다른 줄처럼 5시간 창을 주간보다 위에 둔다. agy 는 주간을 먼저 찍는다.
+        return ws.OrderBy(w => w.Kind.IsSession ? 0 : 1).ToList();
     }
 
-    /// "Gemini Models" → "Gemini", "Claude and GPT models" → "Claude·GPT"
-    static string ScopeName(string group) =>
-        group.Replace(" models", "", StringComparison.OrdinalIgnoreCase).Replace(" and ", "·");
-
-    /// agy 가 없으면 null — 그 사람에게는 Antigravity 칸을 띄우지 않는다.
     /// ponytail: PATH 와 ~/.local/bin 만 본다. Windows 설치 위치는 실기기에서 확인 전이다.
     public static string? FindBinary()
     {
@@ -665,8 +658,8 @@ public static class AntigravityReader
             .FirstOrDefault(File.Exists);
     }
 
-    /// 6초쯤 걸리므로 웹 갱신 주기에 맞춰 부른다.
-    public static ProviderUsage? Read(DateTimeOffset now, string? binary = null)
+    /// 6초쯤 걸리므로 웹 갱신 주기에 맞춰 부른다. agy 가 없으면 null, 돌렸는데 못 읽으면 빈 목록.
+    public static List<UsageWindow>? Read(DateTimeOffset now, string? binary = null)
     {
         binary ??= FindBinary();
         if (binary == null) return null;
@@ -684,12 +677,10 @@ public static class AntigravityReader
             using var p = System.Diagnostics.Process.Start(psi)!;
             var output = p.StandardOutput.ReadToEndAsync();
             _ = p.StandardError.ReadToEndAsync();   // 안 비우면 버퍼가 차서 멈춘다
-            if (!p.WaitForExit(60_000)) { p.Kill(entireProcessTree: true); return ProviderUsage.Unavailable(Provider.Antigravity, L10n.AgyUnreadable); }
-            var ws = Windows(output.Result, now);
-            return ws.Count == 0 ? ProviderUsage.Unavailable(Provider.Antigravity, L10n.AgyUnreadable)
-                                 : new ProviderUsage(Provider.Antigravity, ws, now);
+            if (!p.WaitForExit(60_000)) { p.Kill(entireProcessTree: true); return []; }
+            return Windows(output.Result, now);
         }
-        catch { return ProviderUsage.Unavailable(Provider.Antigravity, L10n.AgyUnreadable); }
+        catch { return []; }
     }
 }
 
@@ -729,8 +720,6 @@ public static class L10n
     public static string ConfigUnreadable => Pick("~/.claude.json 을 읽지 못함", "couldn't read ~/.claude.json");
     public static string NoSessionLogs => Pick("세션 로그 없음", "no session logs");
     public static string NoUsageRecord => Pick("사용량 기록 없음", "no usage records");
-    public static string AgyUnreadable => Pick("agy /usage 를 못 읽음 — 터미널에서 agy 로그인을 확인하세요",
-                                               "couldn't read agy /usage — check you're signed in to agy");
 
     public static string Refresh => Pick("새로 고침", "Refresh");
     public static string Refreshing => Pick("갱신 중…", "Refreshing…");

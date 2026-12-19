@@ -434,15 +434,16 @@ L10n.IsKorean = true;
         "Gemini Models\tFive Hour Limit Remaining\t99%\t2026-12-19T06:42:29Z\n" +
         "Claude and GPT models\tWeekly Limit Remaining\t100%\t\n" +
         "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n", D(2026, 12, 19, 11, 0));
-    Eq(Join(agy.Select(w => w.Label)), "Gemini · 5시간 한도, Gemini · 주간 한도, Claude·GPT · 5시간 한도, Claude·GPT · 주간 한도", "agy labels");
-    Eq(Join(agy.Select(w => w.UsedPercent)), "1, 26, 0, 0", "agy used");
+    // Claude·GPT 묶음은 Antigravity 안에서 쓰는 Google 쪽 한도라 Claude·Codex 칸과 상관없다. 버린다.
+    Eq(Join(agy.Select(w => w.Label)), "Antigravity · 5시간 한도, Antigravity · 주간 한도", "agy labels (Gemini only)");
+    Eq(Join(agy.Select(w => w.UsedPercent)), "1, 26", "agy used");
     Eq(agy[0].Kind.IsSession, true, "agy session counts as session");
-    Eq(agy[0].Kind.Id == agy[2].Kind.Id, false, "agy scoped ids differ");
+    Eq(agy[0].Kind.Id == new WindowKind.Session(5).Id, false, "agy id differs from web Gemini");
     Eq(AntigravityReader.Windows("Not signed in", t).Count, 0, "agy junk");
 
     var win = W(new WindowKind.Session(5), 15, D(2026, 12, 19, 14, 32));
     Eq(win.Summary(t, remaining: true), "85% 남음 · 4시간 후 초기화", "remaining summary");
-    Eq(Provider.Codex.ShowsRemaining() && Provider.Antigravity.ShowsRemaining() && !Provider.Claude.ShowsRemaining(), true, "who shows remaining");
+    Eq(Provider.Codex.ShowsRemaining() && !Provider.Claude.ShowsRemaining() && !Provider.Gemini.ShowsRemaining(), true, "who shows remaining");
     var stale = new ProviderUsage(Provider.Claude, [W(new WindowKind.Session(5), 89, D(2026, 12, 19, 9, 0))], null).Current(t);
     Eq(stale.Windows[0].UsedPercent, 0.0, "passed reset empties web value");
 
