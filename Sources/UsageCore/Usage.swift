@@ -4,12 +4,10 @@ public enum Provider: String, CaseIterable, Sendable {
     case claude = "Claude"
     case codex = "Codex"
     case gemini = "Gemini"
-    case antigravity = "Antigravity"
 
     /// 벤더 화면이 "남은 비율"로 보여주는 제공자. 패널도 그 표현을 따른다 (막대도 남은 쪽을 채운다).
-    /// chatgpt.com 은 "85% 남음", agy /usage 는 "Remaining 74%" 로 보여준다.
-    /// Claude·Gemini 는 사용한 비율로 보여준다.
-    public var showsRemaining: Bool { self == .codex || self == .antigravity }
+    /// chatgpt.com 은 "85% 남음" 으로, claude.ai·Gemini 는 사용한 비율로 보여준다.
+    public var showsRemaining: Bool { self == .codex }
 }
 
 /// 창의 종류. 파서는 벤더 페이지의 문구가 아니라 **의미**를 넘긴다.
@@ -29,8 +27,7 @@ public enum WindowKind: Sendable, Equatable, Hashable {
     case weeklyScoped(String)
     /// 알 수 없는 종류. 벤더 문구를 그대로 통과시킨다.
     case other(String)
-    /// 한 제공자 안에서 따로 세는 묶음. Antigravity 는 "Gemini 모델"과 "Claude·GPT 모델"을
-    /// 각각 5시간·주간으로 센다.
+    /// 같은 제공자의 한도지만 다른 곳에서 따로 세는 것. Gemini 칸의 "Antigravity · 5시간 한도".
     indirect case scoped(String, WindowKind)
 
     /// 지금 진행 중인 짧은 창인가. 메뉴바 기준을 고를 때 쓴다.

@@ -69,10 +69,6 @@ public enum L10n {
     }
     public static var noSessionLogs: String { pick("세션 로그 없음", "no session logs") }
     public static var noUsageRecord: String { pick("사용량 기록 없음", "no usage records") }
-    public static var agyUnreadable: String {
-        pick("agy /usage 를 못 읽음 — 터미널에서 agy 로그인을 확인하세요",
-             "couldn't read agy /usage — check you're signed in to agy")
-    }
 
     // MARK: - 업데이트
 

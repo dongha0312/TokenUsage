@@ -368,7 +368,7 @@ sealed class TrayApp : ApplicationContext
     /// 로컬 파일(~/.claude.json, ~/.codex/sessions)에서 읽는 폴백. 웹 로그인 전에도 뭔가는 보여준다.
     static Task<List<ProviderUsage>> LocalFallbacks(DateTimeOffset now, IEnumerable<Provider> needed)
     {
-        // 로컬 파일 출처가 있는 건 Claude·Codex 뿐이다. Antigravity 는 웹 갱신 때 agy 로 읽는다.
+        // 로컬 파일 출처가 있는 건 Claude·Codex 뿐이다.
         var list = needed.Where(p => p is Provider.Claude or Provider.Codex).ToList();
         return Task.Run(() => list.Select(p => p == Provider.Claude ? ClaudeReader.Read(now) : CodexReader.Read(now)).ToList());
     }
@@ -381,7 +381,7 @@ sealed class TrayApp : ApplicationContext
             if (live.ContainsKey(f.Provider)) continue;
             Replace(f with { Note = webNote.GetValueOrDefault(f.Provider) ?? f.Note });
         }
-        // 웹·agy 로 읽은 값은 다음 조회까지 그대로다. 그 사이 리셋 시각이 지나면 비워서 보여준다.
+        // 웹에서 읽은 값은 다음 조회까지 그대로다. 그 사이 리셋 시각이 지나면 비워서 보여준다.
         foreach (var u in usages.Where(u => u.Windows.Any(w => w.ResetsAt <= now)).ToList()) Replace(u.Current(now));
         if (Settings.NotifyNearLimit) CheckLimits();
         Render();
@@ -431,13 +431,13 @@ sealed class TrayApp : ApplicationContext
                 Replace(fallback with { Note = webNote[provider] });
             }
 
-            // agy 가 없으면 Antigravity 칸을 아예 띄우지 않는다.
-            refreshingProvider = Provider.Antigravity;
+            // Antigravity 의 Gemini 한도를 Gemini 칸에 붙인다. agy 가 없거나 못 읽으면 그 줄들만 빠진다.
+            refreshingProvider = Provider.Gemini;
             Render();
             var agy = await Task.Run(() => AntigravityReader.Read(DateTimeOffset.Now));
-            Log.Write($"  Antigravity: {(agy == null ? "agy 없음" : agy.Note ?? string.Join(" | ", agy.Windows.Select(w => $"{w.Label} {w.Summary(now)}")))}");
-            if (agy != null) Replace(agy);
-            else usages = usages.Where(u => u.Provider != Provider.Antigravity).ToList();
+            Log.Write($"  Antigravity: {(agy == null ? "agy 없음" : agy.Count == 0 ? "agy /usage 를 못 읽음" : string.Join(" | ", agy.Select(w => $"{w.Label} {w.Summary(now)}")))}");
+            agyWindows = agy ?? [];
+            if (usages.FirstOrDefault(u => u.Provider == Provider.Gemini) is { } gemini) Replace(gemini);
         }
         finally
         {
@@ -448,8 +448,15 @@ sealed class TrayApp : ApplicationContext
         Render();
     }
 
+    /// agy 로 읽은 Antigravity 의 Gemini 한도. 웹 Gemini 값과 따로 갱신되므로 따로 들고 있다.
+    List<UsageWindow> agyWindows = [];
+
     void Replace(ProviderUsage u)
     {
+        // Gemini 칸 = 웹 값 + Antigravity 줄. 어느 쪽이 갱신돼도 둘 다 남도록 넣을 때마다 합친다.
+        if (u.Provider == Provider.Gemini)
+            u = u with { Windows = u.Windows.Where(w => w.Kind is not WindowKind.Scoped)
+                                   .Concat(agyWindows.Select(w => w.Current(DateTimeOffset.Now))).ToList() };
         usages = usages.Where(x => x.Provider != u.Provider).Append(u).OrderBy(x => x.Provider).ToList();
     }
 
@@ -625,7 +632,7 @@ sealed class TrayApp : ApplicationContext
             new(Provider.Claude, [
                 new(new WindowKind.Session(5), 34, now.AddMinutes(190)),
                 new(new WindowKind.WeeklyAllModels(), 12, now.AddDays(3)),
-                new(new WindowKind.WeeklyScoped("Opus"), 3, now.AddDays(3)),
+                new(new WindowKind.WeeklyScoped("Fable"), 3, now.AddDays(3)),
             ], now, "MAX"),
             new(Provider.Codex, [
                 new(new WindowKind.Session(5), 86, now.AddMinutes(41)),
@@ -634,13 +641,9 @@ sealed class TrayApp : ApplicationContext
             new(Provider.Gemini, [
                 new(new WindowKind.Session(null), 8, now.AddMinutes(52)),
                 new(new WindowKind.Weekly(), 21, now.AddDays(5)),
+                new(new WindowKind.Scoped("Antigravity", new WindowKind.Session(5)), 18, now.AddMinutes(130)),
+                new(new WindowKind.Scoped("Antigravity", new WindowKind.Weekly()), 26, now.AddDays(2)),
             ], now, "PRO"),
-            new(Provider.Antigravity, [
-                new(new WindowKind.Scoped("Gemini", new WindowKind.Session(5)), 18, now.AddMinutes(130)),
-                new(new WindowKind.Scoped("Gemini", new WindowKind.Weekly()), 26, now.AddDays(2)),
-                new(new WindowKind.Scoped("Claude·GPT", new WindowKind.Session(5)), 0, null),
-                new(new WindowKind.Scoped("Claude·GPT", new WindowKind.Weekly()), 0, null),
-            ], now),
         ];
 
         var original = L10n.IsKorean;

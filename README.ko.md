@@ -4,7 +4,7 @@
 
 # TokenUsage
 
-**Claude · Codex · Gemini · Antigravity 한도를 메뉴바에서 항상 최신으로.**
+**Claude · Codex · Gemini 한도를 메뉴바에서 항상 최신으로.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey)
@@ -34,7 +34,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/menubar-all-ko-dark.png">
-  <img src="docs/menubar-all-ko-light.png" width="236" alt="모든 서비스를 표시한 메뉴바">
+  <img src="docs/menubar-all-ko-light.png" width="185" alt="모든 서비스를 표시한 메뉴바">
 </picture>
 
 모든 수치는 각 벤더의 사용량 페이지에서 그대로 가져옵니다. **추정값이 없습니다.**
@@ -192,9 +192,9 @@ Windows 10·11 이 필요하고, 이 버전들에 기본으로 깔려 있는 Mic
 | **Codex** | 5시간 · 주간 | `chatgpt.com/settings/usage` (숨은 웹뷰) | 5분 |
 | | *폴백* | `~/.codex/sessions/**/*.jsonl` 의 `rate_limits` | Codex 쓸 때마다 |
 | **Gemini** | 현재 · 주간 | `gemini.google.com/usage` (숨은 웹뷰) | 5분 |
-| **Antigravity** | 5시간 · 주간 (Gemini 모델, Claude·GPT 모델 따로) | `agy -p /usage` (Antigravity CLI) | 5분 |
+| | Antigravity 5시간 · 주간 | `agy -p /usage` (Antigravity CLI) | 5분 |
 
-아이콘은 맥에 설치된 앱(Claude.app · ChatGPT.app · Gemini.app · Antigravity.app)에서 `NSWorkspace` 로
+아이콘은 맥에 설치된 앱(Claude.app · ChatGPT.app · Gemini.app)에서 `NSWorkspace` 로
 가져옵니다. 로고 이미지를 번들에 넣지 않습니다. 앱이 없으면 짧은 글자로 대체됩니다.
 
 ## 개인정보
@@ -257,7 +257,7 @@ cat /tmp/tokenusage-debug.log
 아래는 요약입니다.
 
 ### 서비스마다 그 사이트가 보여주는 방식 그대로
-claude.ai·Gemini 는 쓴 양을, chatgpt.com·Antigravity 는 남은 양을 보여줍니다. 패널도 서비스마다
+claude.ai·Gemini 는 쓴 양을, chatgpt.com 은 남은 양을 보여줍니다. 패널도 서비스마다
 그 방향을 따르고("Claude 34%", "Codex 85% 남음") 막대도 같은 쪽을 채워서, 벤더 화면과 나란히 놓고
 대조할 수 있습니다. 색은 언제나 쓴 양 기준입니다: 80% 넘으면 주황, 95% 넘으면 빨강.
 메뉴바는 흘끗 보는 자리라 "얼마나 남았나"를 보여줍니다. 패널의 반올림한 숫자에서 빼므로 두 값의
@@ -286,9 +286,10 @@ ClaudeReader 290줄 → 127줄, 테스트 22초 → 0.05초.
 
 - **웹 파싱은 렌더된 텍스트를 읽습니다.** 벤더가 페이지를 바꾸면 깨지고, 로컬 폴백이 있으면
   그쪽으로 떨어집니다. Claude 파서는 한국어·영어를 받고, Gemini는 `hl=en` 으로 고정했습니다.
-- **Antigravity 는 CLI 가 있어야 합니다.** 수치는 `agy -p /usage` 에서 오고, 한도를 쓰지 않습니다.
-  `agy` 가 없으면(`~/.local/bin`, Homebrew, `PATH`) Antigravity 칸이 나오지 않습니다. 여기의 Gemini
-  한도는 `gemini.google.com` 의 한도와 따로 셉니다.
+- **Antigravity 한도는 CLI 가 있어야 합니다.** Antigravity 는 Gemini 한도를 `gemini.google.com` 과
+  따로 세서, Gemini 칸에 줄을 더해 보여줍니다. 수치는 `agy -p /usage` 에서 오고 한도를 쓰지 않습니다.
+  `agy` 가 없으면(`~/.local/bin`, Homebrew, `PATH`) 그 줄이 나오지 않습니다. Antigravity 의 Claude·GPT
+  모델 한도는 Claude·ChatGPT 구독이 아니라 Google 쪽 한도라 보여주지 않습니다.
 - **Gemini는 폴백이 없습니다.** 로컬에 아무것도 없어서 로그인 전에는 비어 있습니다.
 - **Codex 로컬 폴백은 이 맥의 세션만 반영합니다.** 웹 경로가 있는 이유가 그것입니다.
   단일 기기 계정에서는 로컬과 웹이 정확히 일치하는 걸 확인했습니다.

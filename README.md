@@ -4,7 +4,7 @@
 
 # TokenUsage
 
-**Your Claude, Codex, Gemini and Antigravity limits — in the menu bar, always current.**
+**Your Claude, Codex and Gemini limits — in the menu bar, always current.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey)
@@ -34,7 +34,7 @@ Or every service at once, if you'd rather see everything:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/menubar-all-en-dark.png">
-  <img src="docs/menubar-all-en-light.png" width="236" alt="Menu bar showing every service">
+  <img src="docs/menubar-all-en-light.png" width="185" alt="Menu bar showing every service">
 </picture>
 
 Every number comes from the vendor's own usage page. **Nothing is estimated.** The UI follows
@@ -195,11 +195,11 @@ it becomes a filled triangle. This needs no permission and works in every build.
 | **Codex** | 5-hour · weekly | `chatgpt.com/settings/usage` (hidden web view) | 5 min |
 | | *fallback* | `rate_limits` in `~/.codex/sessions/**/*.jsonl` | whenever you use Codex |
 | **Gemini** | current · weekly | `gemini.google.com/usage` (hidden web view) | 5 min |
-| **Antigravity** | 5-hour · weekly, for Gemini models and for Claude/GPT models | `agy -p /usage` (the Antigravity CLI) | 5 min |
+| | Antigravity 5-hour · weekly | `agy -p /usage` (the Antigravity CLI) | 5 min |
 
 ¹ Adjustable in the panel.
 
-Provider icons come from the apps installed on your Mac (Claude.app, ChatGPT.app, Gemini.app, Antigravity.app)
+Provider icons come from the apps installed on your Mac (Claude.app, ChatGPT.app, Gemini.app)
 via `NSWorkspace` — no bundled logo images. If an app isn't installed you get a short label
 instead.
 
@@ -262,9 +262,9 @@ plus a snippet of what rendered. Writes nothing when the variable is unset.
 
 ### Each service reads the way its own page does
 
-claude.ai and Gemini show how much you have *used*; chatgpt.com and Antigravity show how much is
-*left*. The panel follows each one ("34%" for Claude, "85% left" for Codex), and the bar fills the
-same way, so you can hold it next to the vendor's screen. Colours always go by how much is used:
+claude.ai and Gemini show how much you have *used*; chatgpt.com shows how much is *left*. The
+panel follows each one ("34%" for Claude, "85% left" for Codex), and the bar fills the same way,
+so you can hold it next to the vendor's screen. Colours always go by how much is used:
 orange past 80%, red past 95%. The menu bar is a glance, and "how much do I have left" is the
 question a glance answers — so it shows `100 − used`, subtracting from the panel's rounded
 number so the two always add up to 100.
@@ -310,9 +310,11 @@ The full story, including every bug found and how, is in [DEVLOG.md](DEVLOG.md) 
 - **Web parsing reads rendered text.** If a vendor changes its page, the parser breaks and the
   app falls back to local data where it exists. The Claude parser handles Korean and English;
   Gemini is pinned to `hl=en`.
-- **Antigravity needs its CLI.** The numbers come from `agy -p /usage`, which doesn't use any
-  of your limit. If `agy` isn't installed (`~/.local/bin`, Homebrew or `PATH`), the Antigravity
-  section doesn't appear. Its Gemini limits are separate from the ones on `gemini.google.com`.
+- **Antigravity's limits need its CLI.** Antigravity counts its own Gemini limits, separately
+  from `gemini.google.com`, so they appear as extra rows under Gemini. They come from
+  `agy -p /usage`, which doesn't use any of your limit. Without `agy` (`~/.local/bin`, Homebrew
+  or `PATH`) those rows don't appear. Antigravity's limit for Claude and GPT models is Google's,
+  not your Claude or ChatGPT plan, so it isn't shown.
 - **Gemini has no local fallback.** Nothing about Gemini usage is stored on disk, so it shows
   nothing until you sign in.
 - **Codex local data only covers this Mac.** Its session logs don't include usage from other

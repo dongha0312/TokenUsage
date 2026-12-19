@@ -126,7 +126,7 @@ final class UsageModel: ObservableObject {
     /// 이미 실시간 값이 있는 제공자는 건너뛴다. CodexReader 는 ~/.codex/sessions 디렉터리
     /// 전체를 훑으므로, 쓰지도 않을 값을 10초마다 읽을 이유가 없다.
     private func localFallbacks(now: Date, skippingLive: Bool = true) async -> [ProviderUsage] {
-        // 로컬 파일 출처가 있는 건 Claude·Codex 뿐이다. Antigravity 는 웹 갱신 때 agy 로 읽는다.
+        // 로컬 파일 출처가 있는 건 Claude·Codex 뿐이다.
         let needed = [Provider.claude, .codex].filter { p in !skippingLive || live[p] == nil }
         guard !needed.isEmpty else { return [] }
         return await Task.detached(priority: .utility) {
@@ -151,7 +151,7 @@ final class UsageModel: ObservableObject {
                                   updatedAt: fallback.updatedAt, plan: fallback.plan,
                                   note: webNote[fallback.provider] ?? fallback.note))
         }
-        // 웹·agy 로 읽은 값은 다음 조회까지 그대로다. 그 사이 리셋 시각이 지나면 비워서 보여준다.
+        // 웹에서 읽은 값은 다음 조회까지 그대로다. 그 사이 리셋 시각이 지나면 비워서 보여준다.
         for usage in usages where usage.current(at: now) != usage { replace(usage.current(at: now)) }
         if notifyNearLimit { notifier.check(usages) }
         Self.debug("메뉴바 = \"\(menuBarText)\" / 실시간=\(live.keys.map(\.rawValue).sorted())")
@@ -210,15 +210,19 @@ final class UsageModel: ObservableObject {
         Self.debug("웹 갱신 완료: 실시간=\(live.keys.map(\.rawValue).sorted())")
     }
 
-    /// agy 가 없으면 Antigravity 칸을 아예 띄우지 않는다.
+    /// Antigravity 의 Gemini 한도를 Gemini 칸에 붙인다. agy 가 없거나 못 읽으면 그 줄들만 빠진다.
     private func refreshAntigravity() async {
-        refreshingProvider = .antigravity
-        let result = await Task.detached(priority: .utility) { AntigravityReader.read() }.value
-        Self.debug("  Antigravity: " + (result.map { u in
-            u.windows.isEmpty ? (u.note ?? "실패") : u.windows.map { "\($0.label) \($0.summary())" }.joined(separator: " | ")
+        refreshingProvider = .gemini
+        let found = await Task.detached(priority: .utility) { AntigravityReader.read() }.value
+        Self.debug("  Antigravity: " + (found.map { ws in
+            ws.isEmpty ? "agy /usage 를 못 읽음" : ws.map { "\($0.label) \($0.summary())" }.joined(separator: " | ")
         } ?? "agy 없음"))
-        if let result { replace(result) } else { usages.removeAll { $0.provider == .antigravity } }
+        antigravityWindows = found ?? []
+        if let gemini = usages.first(where: { $0.provider == .gemini }) { replace(gemini) }
     }
+
+    /// agy 로 읽은 Antigravity 의 Gemini 한도. 웹 Gemini 값과 따로 갱신되므로 따로 들고 있다.
+    private var antigravityWindows: [UsageWindow] = []
 
     func refreshAll() {
         Task { await refreshLocal() }
@@ -231,8 +235,6 @@ final class UsageModel: ObservableObject {
     // MARK: - 로그인 항목
 
     func login(to provider: Provider) { webReaders[provider]?.showLogin() }
-
-    func hasUsagePage(_ provider: Provider) -> Bool { webReaders[provider] != nil }
 
     /// 기본 브라우저에서 벤더 사용량 페이지를 연다.
     /// 앱 웹뷰가 막히거나 수치가 의심스러울 때 직접 대조할 수 있어야 한다.
@@ -310,6 +312,13 @@ final class UsageModel: ObservableObject {
     }
 
     private func replace(_ u: ProviderUsage) {
+        var u = u
+        // Gemini 칸 = 웹 값 + Antigravity 줄. 어느 쪽이 갱신돼도 둘 다 남도록 넣을 때마다 합친다.
+        if u.provider == .gemini {
+            let web = u.windows.filter { if case .scoped = $0.kind { return false }; return true }
+            u = ProviderUsage(provider: .gemini, windows: web + antigravityWindows.map { $0.current(at: Date()) },
+                              updatedAt: u.updatedAt, plan: u.plan, note: u.note)
+        }
         if let i = usages.firstIndex(where: { $0.provider == u.provider }) {
             usages[i] = u
         } else {

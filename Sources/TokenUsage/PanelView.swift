@@ -11,9 +11,7 @@ struct PanelView: View {
                 ProviderSection(
                     usage: usage,
                     onLogin: { model.login(to: usage.provider) },
-                    // Antigravity 는 사용량 웹 페이지가 없다. 눌러도 아무 일 없는 화살표를 두지 않는다.
-                    onOpenPage: model.hasUsagePage(usage.provider)
-                        ? { model.openUsagePage(for: usage.provider) } : nil)
+                    onOpenPage: { model.openUsagePage(for: usage.provider) })
             }
 
             Divider().padding(.vertical, 12)
@@ -128,7 +126,7 @@ struct PanelView: View {
 private struct ProviderSection: View {
     let usage: ProviderUsage
     let onLogin: () -> Void
-    let onOpenPage: (() -> Void)?
+    let onOpenPage: () -> Void
 
     @State private var hovering = false
 
@@ -143,9 +141,9 @@ private struct ProviderSection: View {
                 .background(RoundedRectangle(cornerRadius: 6)
                     .fill(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear)))
                 .contentShape(RoundedRectangle(cornerRadius: 6))
-                .onHover { hovering = onOpenPage != nil && $0 }
-                .onTapGesture { onOpenPage?() }
-                .help(onOpenPage == nil ? "" : L10n.openUsagePage)
+                .onHover { hovering = $0 }
+                .onTapGesture(perform: onOpenPage)
+                .help(L10n.openUsagePage)
                 .padding(.horizontal, -6)
 
             if let note = usage.note {
@@ -177,11 +175,9 @@ private struct ProviderSection: View {
                         .foregroundStyle(.secondary)
                 }
                 // 눌린다는 걸 알리는 표식. 가리키면 진해진다.
-                if onOpenPage != nil {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 11))
-                        .foregroundStyle(hovering ? .secondary : .tertiary)
-                }
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 11))
+                    .foregroundStyle(hovering ? .secondary : .tertiary)
             }
 
             ForEach(usage.windows, id: \.kind.id) { window in

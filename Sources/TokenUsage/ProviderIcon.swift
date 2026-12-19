@@ -14,7 +14,6 @@ extension Provider {
         case .claude: return ["com.anthropic.claudefordesktop", "com.anthropic.claude"]
         case .codex:  return ["com.openai.codex", "com.openai.chat"]
         case .gemini: return ["com.google.GeminiMacOS"]
-        case .antigravity: return ["com.google.antigravity"]
         }
     }
 
@@ -24,7 +23,6 @@ extension Provider {
         case .claude: return "Cl"
         case .codex:  return "Cx"
         case .gemini: return "Gm"
-        case .antigravity: return "Ag"
         }
     }
 
