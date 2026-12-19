@@ -4,6 +4,12 @@ public enum Provider: String, CaseIterable, Sendable {
     case claude = "Claude"
     case codex = "Codex"
     case gemini = "Gemini"
+    case antigravity = "Antigravity"
+
+    /// 벤더 화면이 "남은 비율"로 보여주는 제공자. 패널도 그 표현을 따른다 (막대도 남은 쪽을 채운다).
+    /// chatgpt.com 은 "85% 남음", agy /usage 는 "Remaining 74%" 로 보여준다.
+    /// Claude·Gemini 는 사용한 비율로 보여준다.
+    public var showsRemaining: Bool { self == .codex || self == .antigravity }
 }
 
 /// 창의 종류. 파서는 벤더 페이지의 문구가 아니라 **의미**를 넘긴다.
@@ -23,11 +29,17 @@ public enum WindowKind: Sendable, Equatable, Hashable {
     case weeklyScoped(String)
     /// 알 수 없는 종류. 벤더 문구를 그대로 통과시킨다.
     case other(String)
+    /// 한 제공자 안에서 따로 세는 묶음. Antigravity 는 "Gemini 모델"과 "Claude·GPT 모델"을
+    /// 각각 5시간·주간으로 센다.
+    indirect case scoped(String, WindowKind)
 
     /// 지금 진행 중인 짧은 창인가. 메뉴바 기준을 고를 때 쓴다.
     public var isSession: Bool {
-        if case .session = self { return true }
-        return false
+        switch self {
+        case .session: return true
+        case .scoped(_, let inner): return inner.isSession
+        default: return false
+        }
     }
 
     /// 정렬·중복 제거용 안정 키
@@ -38,6 +50,7 @@ public enum WindowKind: Sendable, Equatable, Hashable {
         case .weeklyAllModels: return "weekly:all"
         case .weeklyScoped(let m): return "weekly:\(m)"
         case .other(let s): return "other:\(s)"
+        case .scoped(let scope, let inner): return "\(scope)|\(inner.id)"
         }
     }
 }
@@ -68,11 +81,19 @@ public struct UsageWindow: Sendable, Equatable {
         return L10n.minutes(max(secs / 60, 1))
     }
 
-    /// "11% · 3시간 후 초기화" / "11% · resets in 3h"
-    public func summary(now: Date = Date()) -> String {
-        let head = usedPercent.map { "\(Int($0.rounded()))%" } ?? "—"
+    /// "11% · 3시간 후 초기화" / "11% · resets in 3h".
+    /// `remaining` 이면 벤더 화면처럼 남은 쪽으로: "89% 남음 · 3시간 후 초기화".
+    public func summary(now: Date = Date(), remaining: Bool = false) -> String {
+        let head = usedPercent.map { remaining ? L10n.left(remainingText($0)) : "\(Int($0.rounded()))%" } ?? "—"
         guard let t = timeToReset(now: now) else { return head }
         return L10n.resetsIn(head: head, time: t)
+    }
+
+    /// 리셋 시각이 지났으면 그 창은 이미 비워졌다. 웹에서 읽은 값은 다음 조회까지 그대로 남아서,
+    /// 이걸 안 하면 리셋 뒤 최대 갱신 주기(30분)만큼 옛 수치를 보여준다. 로컬 판독기와 같은 규칙이다.
+    public func current(at now: Date) -> UsageWindow {
+        guard let resetsAt, resetsAt <= now else { return self }
+        return UsageWindow(kind: kind, usedPercent: 0, resetsAt: nil)
     }
 
     /// 시스템 언어로 번역된 라벨.
@@ -112,6 +133,12 @@ public struct ProviderUsage: Sendable, Equatable {
     public var mostUrgent: UsageWindow? {
         windows.compactMap { w in w.usedPercent.map { (w, $0) } }
                .max { $0.1 < $1.1 }?.0
+    }
+
+    /// 리셋이 지난 창을 비운 모습. `UsageWindow.current(at:)` 참고.
+    public func current(at now: Date) -> ProviderUsage {
+        ProviderUsage(provider: provider, windows: windows.map { $0.current(at: now) },
+                      updatedAt: updatedAt, plan: plan, note: note)
     }
 
     public static func unavailable(_ provider: Provider, _ note: String, at: Date? = nil) -> ProviderUsage {
@@ -159,6 +186,27 @@ public func menuBarText(for usages: [ProviderUsage], now: Date = Date()) -> Stri
     return pct
 }
 
+/// "4시간 32분 후" · "3일 21시간 후" · "Resets in 4 hr 12 min" → 지금부터 그만큼 뒤.
+/// "후"나 "in" 이 없으면 남은 시간이 아니다 ("5시간 한도" 같은 라벨을 리셋으로 읽지 않게).
+public func relativeReset(_ line: String, now: Date) -> Date? {
+    guard line.contains("후") || line.range(of: #"\bin\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    else { return nil }
+    let units: [(String, Double)] = [
+        (#"(\d+)\s*(?:일|days?\b|d\b)"#, 86400),
+        (#"(\d+)\s*(?:시간|hours?\b|hrs?\b|h\b)"#, 3600),
+        (#"(\d+)\s*(?:분|minutes?\b|mins?\b|m\b)"#, 60),
+    ]
+    var secs = 0.0, found = false
+    for (pattern, unit) in units {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let r = Range(m.range(at: 1), in: line), let n = Double(line[r]) else { continue }
+        secs += n * unit
+        found = true
+    }
+    return found ? now.addingTimeInterval(secs) : nil
+}
+
 /// "14분 전에 업데이트됨" / "updated 14m ago"
 public func updatedAgo(_ updatedAt: Date?, now: Date = Date()) -> String? {
     guard let updatedAt else { return nil }
@@ -189,7 +237,7 @@ public func fillingMissingResets(_ windows: [UsageWindow],
 public enum MenuBarStyle: String, CaseIterable, Sendable {
     /// 가장 급한 것 하나. 세션 창 기준이고, 주간은 위험할 때만 올라온다.
     case urgent
-    /// 세 제공자를 모두 나란히.
+    /// 모든 제공자를 나란히.
     case all
 }
 

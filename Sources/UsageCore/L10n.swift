@@ -27,6 +27,8 @@ public enum L10n {
             return pick("주간 · \(model)", "Weekly · \(model)")
         case .other(let raw):
             return raw
+        case .scoped(let scope, let inner):
+            return "\(scope) · \(label(for: inner))"
         }
     }
 
@@ -67,6 +69,10 @@ public enum L10n {
     }
     public static var noSessionLogs: String { pick("세션 로그 없음", "no session logs") }
     public static var noUsageRecord: String { pick("사용량 기록 없음", "no usage records") }
+    public static var agyUnreadable: String {
+        pick("agy /usage 를 못 읽음 — 터미널에서 agy 로그인을 확인하세요",
+             "couldn't read agy /usage — check you're signed in to agy")
+    }
 
     // MARK: - 업데이트
 
@@ -100,7 +106,7 @@ public enum L10n {
         pick("한도에 가장 가까운 하나", "just the one closest to its limit")
     }
     public static var styleAllHint: String {
-        pick("세 서비스의 남은 비율", "what's left on all three")
+        pick("서비스별 남은 비율", "what's left on each")
     }
     /// 메뉴바 숫자가 남은 쪽이라는 표시. 1.0 은 같은 자리에 사용량을 띄웠으므로
     /// 숫자만 두면 기존 사용자가 거꾸로 읽는다.

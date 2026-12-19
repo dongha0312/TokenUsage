@@ -1035,3 +1035,166 @@ final class MenuBarStyleTests: LocalizedTestCase {
         XCTAssertNil(MenuBarStyle(rawValue: "nope"))
     }
 }
+
+// MARK: - 2026-12 페이지 · Antigravity · 남은 비율 표시
+
+final class December2026PageTests: LocalizedTestCase {
+    /// claude.ai/settings/usage 한국어 페이지 (2026-12-19 캡처, 옆 메뉴 일부 포함, 개인 정보는 뺐다).
+    /// "N% 사용됨" 이 "N%" 로 바뀌었고, 재설정과 퍼센트 사이에 진행 줄이 끼었다.
+    private let claudePage = """
+    설정
+    계정
+    결제
+    사용량
+    화면 모드
+    사용량
+    Max
+    새로운 한 주입니다. 주간 한도의 1%를 사용했습니다.
+    현재 세션
+    오후 2:50에 초기화
+    현재: 5시간 중 45분
+    3%
+    이번 주
+    (일요일) 오후 12:00에 초기화
+    현재: 7일 중 6일째
+    1%
+    Claude Code
+    1%
+    Fable
+    주간 한도의 최대 50%
+    (일요일) 오후 12:00에 초기화
+    현재: 7일 중 6일째
+    Fable 한도의 0%
+    대신 부담해 드리는 사용량
+    Claude Duet 크레딧
+    (일) 오후 12:00에 초기화
+    US$28.92 / US$500 사용됨
+    제한 초기화
+    Fable 초기화
+    무료로 초기화
+    마지막 업데이트: 1분 이내
+    """
+
+    func testClaudeNewLayoutReadsThreeLimits() {
+        let now = date(2026, 12, 19, 10, 35)   // 토요일
+        let w = ClaudeWebParse.windows(from: claudePage, now: now, calendar: seoul)
+        XCTAssertEqual(w.map(\.kind), [.session(hours: 5), .weeklyAllModels, .weeklyScoped("Fable")],
+                       "제품별 막대(Claude Code 1%)나 크레딧이 한도로 섞였을 수 있다")
+        XCTAssertEqual(w.map { $0.usedPercent ?? -1 }, [3, 1, 0])
+        XCTAssertEqual(w[0].resetsAt, date(2026, 12, 19, 14, 50))
+        XCTAssertEqual(w[1].resetsAt, date(2026, 12, 20, 12, 0))
+        XCTAssertEqual(w[2].resetsAt, date(2026, 12, 20, 12, 0))
+    }
+
+    /// 옆 메뉴의 "사용량 / 화면 모드" 를 플랜으로 읽으면 안 된다.
+    func testClaudePlanIgnoresSidebar() {
+        XCTAssertEqual(ClaudeWebParse.plan(from: claudePage), "Max")
+        XCTAssertNil(ClaudeWebParse.plan(from: "Usage\nYour usage limits\nCurrent session"))
+    }
+
+    /// 영어 페이지에서 라벨이 비어 보였다. 글자 없는 줄(아이콘)은 라벨이 아니다.
+    func testClaudeLabelSkipsIconLine() {
+        let page = "Current session\nResets 2:50 PM\n3% used\nCurrent week\n\u{24D8}\nResets Sun 12:00 PM\n34% used"
+        let w = ClaudeWebParse.windows(from: page, now: date(2026, 12, 18, 18, 17), calendar: seoul)
+        XCTAssertEqual(w.map(\.kind), [.session(hours: 5), .weeklyAllModels])
+        XCTAssertEqual(w[1].resetsAt, date(2026, 12, 20, 12, 0), "Sun 은 일요일이다")
+    }
+
+    func testClaudeKindNames() {
+        XCTAssertEqual(ClaudeWebParse.kind(for: "Opus only"), .weeklyScoped("Opus"))
+        XCTAssertEqual(ClaudeWebParse.kind(for: "Current week (Fable)"), .weeklyScoped("Fable"))
+        XCTAssertEqual(ClaudeWebParse.kind(for: "All models"), .weeklyAllModels)
+    }
+
+    /// chatgpt.com/settings/usage (2026-12-19 캡처). 퍼센트와 "남음"이 한 줄, 리셋은 상대 시간.
+    private let chatgptPage = """
+    사용량
+    사용량을 추적하고 한도를 확인합니다
+    개요
+    사용량 분석
+    내 플랜
+    ChatGPT Plus
+    월 ₩29,000
+    플랜 보기
+    플랜 사용 한도
+    ChatGPT와 Codex 전체에서 함께 사용합니다. 더 많이 사용하려면
+    5시간 단위 한도
+    4시간 32분 후 초기화됩니다
+    85% 남음
+    주간 사용 한도
+    3일 21시간 후 초기화됩니다
+    73% 남음
+    사용 한도 초기화
+    크레딧
+    0크레딧 남음
+    최대 40% 할인
+    """
+
+    func testChatGPTNewLayout() {
+        let now = date(2026, 12, 19, 10, 0)
+        let w = CodexWebParse.windows(from: chatgptPage, now: now, calendar: seoul)
+        XCTAssertEqual(w.map(\.kind), [.session(hours: 5), .weekly])
+        XCTAssertEqual(w.map { $0.usedPercent ?? -1 }, [15, 27])
+        XCTAssertEqual(w[0].resetsAt, date(2026, 12, 19, 14, 32))
+        XCTAssertEqual(w[1].resetsAt, date(2026, 12, 23, 7, 0))
+        XCTAssertEqual(CodexWebParse.plan(from: chatgptPage), "PLUS")
+    }
+
+    func testRelativeReset() {
+        let now = date(2026, 12, 19, 10, 0)
+        XCTAssertEqual(relativeReset("Resets in 4 hr 12 min", now: now), date(2026, 12, 19, 14, 12))
+        XCTAssertEqual(relativeReset("in 2 days 3 hours", now: now), date(2026, 12, 21, 13, 0))
+        XCTAssertNil(relativeReset("5시간 단위 한도", now: now), "라벨을 리셋으로 읽으면 안 된다")
+        XCTAssertNil(relativeReset("현재: 5시간 중 45분", now: now))
+    }
+
+    func testAntigravityUsage() {
+        let out = """
+        Gemini Models\tWeekly Limit Remaining\t74%\t2026-12-21T01:08:13Z
+        Gemini Models\tFive Hour Limit Remaining\t99%\t2026-12-19T06:42:29Z
+        Claude and GPT models\tWeekly Limit Remaining\t100%\t
+        Claude and GPT models\tFive Hour Limit Remaining\t100%\t
+        """
+        let w = AntigravityReader.windows(from: out, now: date(2026, 12, 19, 11, 0))
+        XCTAssertEqual(w.map(\.label), ["Gemini · 5시간 한도", "Gemini · 주간 한도",
+                                        "Claude·GPT · 5시간 한도", "Claude·GPT · 주간 한도"])
+        XCTAssertEqual(w.map { $0.usedPercent ?? -1 }, [1, 26, 0, 0])
+        XCTAssertNil(w[2].resetsAt, "아직 안 열린 창")
+        XCTAssertTrue(w[0].kind.isSession, "메뉴바가 세션 창으로 고를 수 있어야 한다")
+        XCTAssertNotEqual(w[0].kind.id, w[2].kind.id, "두 묶음의 5시간 창은 알림 키가 달라야 한다")
+        XCTAssertTrue(AntigravityReader.windows(from: "Not signed in").isEmpty)
+    }
+
+    func testRemainingSummaryMatchesVendor() {
+        let w = UsageWindow(kind: .session(hours: 5), usedPercent: 15,
+                            resetsAt: date(2026, 12, 19, 14, 32))
+        XCTAssertEqual(w.summary(now: date(2026, 12, 19, 10, 0), remaining: true), "85% 남음 · 4시간 후 초기화")
+        XCTAssertEqual(w.summary(now: date(2026, 12, 19, 10, 0)), "15% · 4시간 후 초기화")
+        XCTAssertTrue(Provider.codex.showsRemaining && Provider.antigravity.showsRemaining)
+        XCTAssertFalse(Provider.claude.showsRemaining || Provider.gemini.showsRemaining)
+    }
+
+    /// 웹에서 읽은 값은 다음 조회까지 그대로다. 리셋이 지나면 비워서 보여줘야 한다.
+    func testPassedResetEmptiesWebValue() {
+        let u = ProviderUsage(provider: .claude, windows: [
+            UsageWindow(kind: .session(hours: 5), usedPercent: 89, resetsAt: date(2026, 12, 19, 9, 0)),
+            UsageWindow(kind: .weeklyAllModels, usedPercent: 30, resetsAt: date(2026, 12, 20, 12, 0)),
+        ], updatedAt: nil)
+        let now = u.current(at: date(2026, 12, 19, 10, 0))
+        XCTAssertEqual(now.windows.map { $0.usedPercent ?? -1 }, [0, 30])
+        XCTAssertNil(now.windows[0].resetsAt)
+    }
+
+    /// 마지막 기록 뒤에 1MB 넘는 줄이 붙어도 이 세션의 값을 읽어야 한다.
+    func testCodexFindsLimitsBehindHugeLine() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let reset = Date().addingTimeInterval(3600).timeIntervalSince1970
+        let huge = "{\"type\":\"tool_output\",\"text\":\"" + String(repeating: "x", count: 2 << 20) + "\"}"
+        try ("{\"payload\":{\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":42.0,"
+             + "\"window_minutes\":300,\"resets_at\":\(reset)}}}}\n" + huge + "\n")
+            .write(to: dir.appendingPathComponent("s.jsonl"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(CodexReader.read(sessionsDir: dir).windows.first?.usedPercent ?? -1, 42, accuracy: 0.01)
+    }
+}

@@ -121,6 +121,14 @@ enum Snapshot {
                 UsageWindow(kind: .weekly, usedPercent: 21,
                             resetsAt: now.addingTimeInterval(5 * 86400)),
             ], updatedAt: now, plan: "PRO"),
+            ProviderUsage(provider: .antigravity, windows: [
+                UsageWindow(kind: .scoped("Gemini", .session(hours: 5)), usedPercent: 18,
+                            resetsAt: now.addingTimeInterval(2 * 3600 + 600)),
+                UsageWindow(kind: .scoped("Gemini", .weekly), usedPercent: 26,
+                            resetsAt: now.addingTimeInterval(2 * 86400)),
+                UsageWindow(kind: .scoped("Claude·GPT", .session(hours: 5)), usedPercent: 0, resetsAt: nil),
+                UsageWindow(kind: .scoped("Claude·GPT", .weekly), usedPercent: 0, resetsAt: nil),
+            ], updatedAt: now),
         ])
     }
 

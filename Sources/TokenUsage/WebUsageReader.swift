@@ -158,7 +158,8 @@ final class WebUsageReader {
 
         // 시간이 다 됐다. 원인을 보려면 실제로 뭐가 그려졌는지가 필요하다.
         let finalText = await pageText(view) ?? ""
-        let snippet = finalText.prefix(300).replacingOccurrences(of: "\n", with: " / ")
+        // 전문을 남긴다. 벤더가 페이지를 바꿨을 때 새 모양을 보려면 앞부분 300자로는 모자랐다.
+        let snippet = finalText.replacingOccurrences(of: "\n", with: " / ")
         UsageModel.debug("    \(config.provider.rawValue) 실패: url=\(url)"
                          + " / 본문=\(snippet.isEmpty ? "(비어 있음)" : snippet)")
         if config.isLoaded(finalText) {
@@ -188,14 +189,14 @@ extension WebUsageReader {
     static func codex() -> WebUsageReader {
         WebUsageReader(.init(
             provider: .codex,
-            url: URL(string: "https://chatgpt.com/codex/cloud/settings/analytics#usage")!,
+            url: URL(string: "https://chatgpt.com/settings/usage")!,
             windowTitle: "ChatGPT",
             isLoaded: CodexWebParse.isLoaded,
             parse: { text, now in
                 (CodexWebParse.windows(from: text, now: now), CodexWebParse.plan(from: text))
             },
             host: "chatgpt.com",
-            publicURL: URL(string: "https://chatgpt.com/codex/cloud/settings/analytics#usage")!))
+            publicURL: URL(string: "https://chatgpt.com/settings/usage")!))
     }
 
     static func gemini() -> WebUsageReader {

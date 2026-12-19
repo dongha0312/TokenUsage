@@ -4,13 +4,13 @@
 
 # TokenUsage
 
-**Your Claude, Codex and Gemini limits — in the menu bar, always current.**
+**Your Claude, Codex, Gemini and Antigravity limits — in the menu bar, always current.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey)
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
-![Tests](https://img.shields.io/badge/tests-93-brightgreen)
+![Tests](https://img.shields.io/badge/tests-108-brightgreen)
 [![CI](https://github.com/dongha0312/TokenUsage/actions/workflows/ci.yml/badge.svg)](https://github.com/dongha0312/TokenUsage/actions/workflows/ci.yml)
 
 <picture>
@@ -30,11 +30,11 @@ out — the one that can actually block you right now:
   <img src="docs/menubar-urgent-en-light.png" width="168" alt="Menu bar showing the most urgent limit">
 </picture>
 
-Or all three at once, if you'd rather see everything:
+Or every service at once, if you'd rather see everything:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/menubar-all-en-dark.png">
-  <img src="docs/menubar-all-en-light.png" width="181" alt="Menu bar showing all three services">
+  <img src="docs/menubar-all-en-light.png" width="236" alt="Menu bar showing every service">
 </picture>
 
 Every number comes from the vendor's own usage page. **Nothing is estimated.** The UI follows
@@ -125,7 +125,7 @@ Everything is in the panel:
 
 | Control | What it does |
 |---|---|
-| **Show in the menu bar** | Either the one limit closest to running out, or all three side by side. Each option previews itself using your live numbers, so you can see what you'd get before picking. |
+| **Show in the menu bar** | Either the one limit closest to running out, or all of them side by side. Each option previews itself using your live numbers, so you can see what you'd get before picking. |
 | **Refresh every** | 2 / 5 / 15 / 30 minutes. Each refresh actually loads the vendor pages, so shorter isn't free. Changing it refreshes immediately. |
 | **Launch at login** | Starts the app automatically. On by default. Turn it off and it stays off. |
 | **Notify when near limit** | A notification at 80% and again at 95% of any limit. |
@@ -192,13 +192,14 @@ it becomes a filled triangle. This needs no permission and works in every build.
 |---|---|---|---|
 | **Claude** | 5-hour · weekly · weekly per-model | `claude.ai/settings/usage` (hidden web view) | 5 min¹ |
 | | *fallback* | `cachedUsageUtilization` in `~/.claude.json` | only when you run `/usage` |
-| **Codex** | 5-hour · weekly | `chatgpt.com/codex/.../analytics#usage` (hidden web view) | 5 min |
+| **Codex** | 5-hour · weekly | `chatgpt.com/settings/usage` (hidden web view) | 5 min |
 | | *fallback* | `rate_limits` in `~/.codex/sessions/**/*.jsonl` | whenever you use Codex |
 | **Gemini** | current · weekly | `gemini.google.com/usage` (hidden web view) | 5 min |
+| **Antigravity** | 5-hour · weekly, for Gemini models and for Claude/GPT models | `agy -p /usage` (the Antigravity CLI) | 5 min |
 
 ¹ Adjustable in the panel.
 
-Provider icons come from the apps installed on your Mac (Claude.app, ChatGPT.app, Gemini.app)
+Provider icons come from the apps installed on your Mac (Claude.app, ChatGPT.app, Gemini.app, Antigravity.app)
 via `NSWorkspace` — no bundled logo images. If an app isn't installed you get a short label
 instead.
 
@@ -259,10 +260,12 @@ plus a snippet of what rendered. Writes nothing when the variable is unset.
 
 ## Design notes
 
-### The panel shows "used", the menu bar shows "left"
+### Each service reads the way its own page does
 
-All three vendors report how much you have *used*, so the panel keeps that direction and lines
-up with their own screens. The menu bar is a glance, and "how much do I have left" is the
+claude.ai and Gemini show how much you have *used*; chatgpt.com and Antigravity show how much is
+*left*. The panel follows each one ("34%" for Claude, "85% left" for Codex), and the bar fills the
+same way, so you can hold it next to the vendor's screen. Colours always go by how much is used:
+orange past 80%, red past 95%. The menu bar is a glance, and "how much do I have left" is the
 question a glance answers — so it shows `100 − used`, subtracting from the panel's rounded
 number so the two always add up to 100.
 
@@ -307,6 +310,9 @@ The full story, including every bug found and how, is in [DEVLOG.md](DEVLOG.md) 
 - **Web parsing reads rendered text.** If a vendor changes its page, the parser breaks and the
   app falls back to local data where it exists. The Claude parser handles Korean and English;
   Gemini is pinned to `hl=en`.
+- **Antigravity needs its CLI.** The numbers come from `agy -p /usage`, which doesn't use any
+  of your limit. If `agy` isn't installed (`~/.local/bin`, Homebrew or `PATH`), the Antigravity
+  section doesn't appear. Its Gemini limits are separate from the ones on `gemini.google.com`.
 - **Gemini has no local fallback.** Nothing about Gemini usage is stored on disk, so it shows
   nothing until you sign in.
 - **Codex local data only covers this Mac.** Its session logs don't include usage from other

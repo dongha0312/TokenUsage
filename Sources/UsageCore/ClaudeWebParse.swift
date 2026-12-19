@@ -6,46 +6,40 @@ import Foundation
 /// 샘플링해도 안 움직였고, 설정 백업을 되짚으니 키 자체가 /usage 실행 순간 생겼다).
 /// 이 페이지는 살아 있다 — 같은 시점에 웹은 14%, 캐시는 10%였다.
 ///
-/// 페이지에서 확인한 실제 모양 (라벨 → 재설정 → 퍼센트, 세 줄 묶음):
+/// 페이지 모양은 자주 바뀐다. 2026-12 한국어 페이지 (라벨 → 재설정 → 진행 → 퍼센트):
 ///
-///   현재 세션 / 오후 9:10에 재설정 / 14% 사용됨
-///   이번 주 / (일요일) 오후 12:00에 재설정 / 5% 사용됨
-///   이번 주 Fable / 별도 주간 한도 대상: Fable · (일요일) 오후 12:00에 재설정 / 0% 사용됨
+///   현재 세션 / 오후 2:50에 초기화 / 현재: 5시간 중 45분 / 3%
+///   이번 주 / (일요일) 오후 12:00에 초기화 / 현재: 7일 중 6일째 / 1% / Claude Code / 1%
+///   Fable / 주간 한도의 최대 50% / (일요일) 오후 12:00에 초기화 / 현재: 7일 중 6일째 / Fable 한도의 0%
+///
+/// 2026-09 에는 "현재 세션 / 오후 9:10에 재설정 / 14% 사용됨" 이었다. 문구에 기대지 않고
+/// **재설정 줄 바로 밑(사이에 한 두 줄)의 퍼센트**를 한도로 본다. 그래야 둘 다 읽힌다.
 public enum ClaudeWebParse {
     /// 이 문구가 없으면 사용량 화면이 아니다 (미로그인이거나 아직 렌더 전).
     public static func isLoaded(_ text: String) -> Bool {
-        text.contains("사용됨") || text.localizedCaseInsensitiveContains("% used")
+        ["사용됨", "초기화", "재설정"].contains { text.contains($0) }
+            || ["% used", "resets"].contains { text.localizedCaseInsensitiveContains($0) }
     }
 
     /// 페이지 라벨을 의미로 바꾼다. 문구를 그대로 들고 가면 그 언어에 갇힌다.
+    /// "Fable" · "이번 주 Fable" · "Current week (Fable)" · "Opus only" 는 모두 모델 한정 주간 창이다.
     static func kind(for label: String) -> WindowKind {
-        switch label {
-        case "현재 세션", "Current session": return .session(hours: 5)
-        case "이번 주", "Current week": return .weeklyAllModels
-        default:
-            // "이번 주 Fable" / "Current week (Fable)" 같은 모델 한정 라벨
-            if let model = label.split(separator: " ").last, label != String(model) {
-                return .weeklyScoped(model.trimmingCharacters(in: CharacterSet(charactersIn: "()")))
-            }
-            return .other(label)
+        if label.contains("세션") || label.localizedCaseInsensitiveContains("session") {
+            return .session(hours: 5)
         }
+        var model = label
+        for filler in ["이번 주", "Current week", "This week", "Weekly", "only", "all models", "모든 모델"] {
+            model = model.replacingOccurrences(of: filler, with: "", options: .caseInsensitive)
+        }
+        model = model.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "()·-:")))
+        return model.isEmpty ? .weeklyAllModels : .weeklyScoped(model)
     }
 
+    /// 플랜 이름만 받는다. 예전엔 "사용량" 다음 줄을 썼는데, 옆 메뉴의 "사용량 / 화면 모드" 나
+    /// 영어 페이지의 "Your usage limits" 를 플랜으로 읽었다.
     public static func plan(from text: String) -> String? {
-        // "사용량" 다음 줄에 "Max (5x)" 같은 플랜 표기가 온다.
-        // 제목이 두 번 반복되므로(헤더 + 섹션명) 제목 자체는 건너뛴다.
-        let titles: Set<String> = ["사용량", "Usage"]
-        let lines = cleanLines(text)
-        for (i, line) in lines.enumerated() where titles.contains(line) {
-            guard i + 1 < lines.count else { continue }
-            let candidate = lines[i + 1]
-            guard !titles.contains(candidate),
-                  candidate.count <= 20,
-                  candidate.rangeOfCharacter(from: .letters) != nil,
-                  !candidate.contains("사용") else { continue }
-            return candidate
-        }
-        return nil
+        let pattern = #"^(Free|Pro|Max|Team|Enterprise)(\s*\(\d+x\))?$"#
+        return cleanLines(text).first { $0.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     /// 빈 줄을 걸러낸 줄 목록. 다른 페이지 파서도 같이 쓴다.
@@ -61,20 +55,33 @@ public enum ClaudeWebParse {
         let lines = cleanLines(text)
         var result: [UsageWindow] = []
 
-        // "N% 사용됨" 을 기준점으로 잡고 앞의 두 줄을 재설정·라벨로 읽는다.
-        // 아래쪽 "제품별 사용량" 의 막대들은 "사용됨" 이 없어서 자연히 걸러진다.
         for (i, line) in lines.enumerated() {
-            guard i >= 2, let percent = usedPercent(in: line) else { continue }
-            let resetLine = lines[i - 1]
-            result.append(UsageWindow(kind: kind(for: lines[i - 2]),
-                                      usedPercent: percent,
-                                      resetsAt: parseReset(resetLine, now: now, calendar: calendar)))
+            guard let percent = usedPercent(in: line),
+                  // 위로 세 줄 안에 재설정 줄이 있어야 한도다. 사이에 다른 퍼센트가 끼면
+                  // "이번 주" 밑의 제품별 막대(Claude Code 1%)다.
+                  let r = (max(0, i - 3)..<i).reversed().first(where: { isResetLine(lines[$0]) }),
+                  !lines[(r + 1)..<i].contains(where: { usedPercent(in: $0) != nil }),
+                  // 라벨은 재설정 줄 위에서 퍼센트가 없는 첫 줄 ("주간 한도의 최대 50%" 같은 설명은 건너뛴다).
+                  // 글자가 없는 줄(아이콘)도 건너뛴다. 영어 페이지에서 빈 라벨로 읽힌 원인이다.
+                  let label = lines[max(0, r - 3)..<r].last(where: {
+                      !$0.contains("%") && $0.rangeOfCharacter(from: .letters) != nil })
+            else { continue }
+            result.append(UsageWindow(kind: kind(for: label), usedPercent: percent,
+                                      resetsAt: parseReset(lines[r], now: now, calendar: calendar)))
         }
         return result
     }
 
+    /// 재설정 시각이 적힌 줄. 낱말만 있는 "제한 초기화" 같은 제목은 아니다.
+    static func isResetLine(_ line: String) -> Bool {
+        guard ["초기화", "재설정"].contains(where: { line.contains($0) })
+                || line.localizedCaseInsensitiveContains("reset") else { return false }
+        return clock(in: line) != nil || relativeReset(line, now: Date()) != nil
+    }
+
+    /// "3%" · "14% 사용됨" · "5% used" · "Fable 한도의 0%"
     static func usedPercent(in line: String) -> Double? {
-        let pattern = #"^([0-9]+(?:\.[0-9]+)?)\s*%\s*(사용됨|used)$"#
+        let pattern = #"^(?:.{0,40}\s)?([0-9]+(?:\.[0-9]+)?)\s*%(?:\s*(?:사용됨|used))?$"#
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
               let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
               let r = Range(m.range(at: 1), in: line) else { return nil }
@@ -85,7 +92,7 @@ public enum ClaudeWebParse {
     ///
     /// 요일이 붙으면 다음 그 요일로 잡는다. 안 붙으면 오늘, 이미 지났으면 내일.
     public static func parseReset(_ line: String, now: Date, calendar: Calendar) -> Date? {
-        guard let (hour, minute) = clock(in: line) else { return nil }
+        guard let (hour, minute) = clock(in: line) else { return relativeReset(line, now: now) }
 
         if let weekday = weekday(in: line) {
             var comps = DateComponents()
@@ -143,6 +150,12 @@ public enum ClaudeWebParse {
         let english = ["Sunday": 1, "Monday": 2, "Tuesday": 3, "Wednesday": 4,
                        "Thursday": 5, "Friday": 6, "Saturday": 7]
         for (name, value) in english where line.localizedCaseInsensitiveContains(name) { return value }
+
+        // "Resets Sun 12:00 PM". 세 글자라 단어 경계가 있어야 받는다.
+        let abbr = ["Sun": 1, "Mon": 2, "Tue": 3, "Wed": 4, "Thu": 5, "Fri": 6, "Sat": 7]
+        for (name, value) in abbr where line.range(of: "\\b\(name)\\b", options: .regularExpression) != nil {
+            return value
+        }
         return nil
     }
 }
